@@ -33,7 +33,8 @@ def test_slope_diagram_is_built_from_the_spoken_example(monkeypatch):
     fig = [a for a in j["actions"] if a["type"] == "draw_figure"]
     assert len(fig) == 1 and fig[0]["hideNames"] is True
     labels = {tuple(l["between"]): l["text"] for l in fig[0]["sideLabels"]}
-    assert labels[("O", "R")] == "2 across" and labels[("R", "T")] == "6 up" and labels[("O", "T")] == "slope = 6/2 = 3"
+    assert labels[("O", "R")] == "2 across" and labels[("R", "T")] == "6 up" and ("O", "T") not in labels
+    assert fig[0]["title"] == "slope = rise ÷ run = 6/2 = 3"
     assert fig[0]["segments"] == [["O", "T"]]  # the sloped line is the one measured; the step is dashed
     assert j["explanation"] == "Slope tells how steep a line is. This line goes 6 up for every 2 across, so its slope is 6 ÷ 2 = 3."  # no forced quiz
     assert j["lesson"]["diagram"] == "ok" and j["lesson"]["state"]["concept"] == "slope"
@@ -109,7 +110,7 @@ def test_a_check_shows_the_givens_but_never_the_answer(monkeypatch):
     j, _ = teach(monkeypatch, "ask me one", {"say": "This line goes up 8 for 4 across, so the slope is 2. Now you try.", "question": "What is the slope of this line?",
                                              "example": {"kind": "slope", "rise": 8, "run": 4}, "state": {"asks": "slope", "expected_answer": "5"}})
     labels = [l["text"] for a in j["actions"] for l in a.get("sideLabels", [])]
-    assert "slope = your turn" in labels and not any("= 2" in x for x in labels)  # givens only
+    assert j["actions"][0]["title"] == "slope = rise ÷ run = your turn" and not any("= 2" in x for x in labels)  # givens only
     assert "slope is 2" not in j["explanation"] and j["explanation"].endswith("?")
     st = j["lesson"]["state"]
     assert st["expected_answer"] == "2" and st["key_verified"] == "yes"  # key from the drawn example, not the model's "5"
@@ -146,7 +147,7 @@ def test_a_check_drops_the_result_even_in_words(monkeypatch):
 def test_givens_stated_only_in_the_question_still_draw(monkeypatch):
     j, _ = teach(monkeypatch, "3", {"say": "Yes, 3 is correct!", "question": "A new staircase rises 8 while going 4 across. What is its slope?",
                                      "example": {"kind": "slope", "rise": 8, "run": 4}, "state": {"asks": "slope"}})
-    assert j["lesson"]["diagram"] == "ok" and "slope = your turn" in [l["text"] for l in j["actions"][0]["sideLabels"]]
+    assert j["lesson"]["diagram"] == "ok" and j["actions"][0]["title"] == "slope = rise ÷ run = your turn"
 
 
 def test_an_explanation_without_the_result_draws_the_givens_only(monkeypatch):

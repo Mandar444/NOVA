@@ -35,13 +35,13 @@ def _slope(ex: dict, say: str, reveal: bool = True):
     s = rise / run
     up = "up" if rise > 0 else "down"
     w, h = float(abs(run)), float(rise)
-    return {"type": "draw_figure", "anchorRegionId": "page", "title": "slope = rise ÷ run",
+    return {"type": "draw_figure", "anchorRegionId": "page",
+            "title": f"slope = rise ÷ run = {_fmt(rise)}/{_fmt(abs(run))} = {_fmt(s)}" if reveal else "slope = rise ÷ run = your turn",
             "points": {"O": [0, 0], "R": [w, 0], "T": [w, h]},
             "segments": [["O", "T"]],  # the sloped line whose slope is measured
             "dashed": [["O", "R"], ["R", "T"]],  # the step that measures it
             "sideLabels": [{"between": ["O", "R"], "text": f"{_fmt(abs(run))} across"},
-                           {"between": ["R", "T"], "text": f"{_fmt(abs(rise))} {up}"},
-                           {"between": ["O", "T"], "text": f"slope = {_fmt(rise)}/{_fmt(abs(run))} = {_fmt(s)}" if reveal else "slope = your turn"}],
+                           {"between": ["R", "T"], "text": f"{_fmt(abs(rise))} {up}"}],
             "hideNames": True}
 
 
