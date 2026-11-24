@@ -176,3 +176,26 @@ async function voiceSessionDraft(t: string) {
   const { voiceSession } = await import('../voice/session')
   voiceSession('ask').setDraft(t)
 }
+
+describe('Live lesson loop (real panel, fake engines)', () => {
+  it('one utterance, then a pause → sent exactly once; End stops listening and sends nothing more', async () => {
+    const { onSend } = await setup({ lesson: 'integration', onEndLesson: () => {} })
+    await click('live-start')
+    await flush(50) // the loop starts listening by itself
+    expect(h.engines.length).toBe(1)
+    h.engines[0].ev.onSegment(new Blob(['audio']))
+    await flush(10)
+    await act(async () => h.pending[0].resolve({ transcript: 'is the area eight thirds' }))
+    await flush(3000) // a pause after the words
+    await act(async () => { await vi.advanceTimersByTimeAsync(500) })
+    expect(onSend).toHaveBeenCalledTimes(1)
+    expect(onSend).toHaveBeenCalledWith('ask', 'is the area eight thirds', { voice: true })
+    await flush(5000)
+    expect(onSend).toHaveBeenCalledTimes(1) // no duplicate send
+    await click('lesson-end')
+    const engines = h.engines.length
+    await flush(5000)
+    expect(h.engines.length).toBe(engines) // not listening again after End
+    expect(onSend).toHaveBeenCalledTimes(1)
+  })
+})

@@ -38,7 +38,7 @@ export interface TutorStatus {
 /** A clarification NOVA is waiting for, with the action to run again once the student has chosen. Keyed by the line it
  *  is about and the content it was asked for: a late reply never replaces another question's card. */
 export interface PendingClarify extends Clarification { intent: Intent; question0: string; sourceHash: string; exam?: AskExtra['exam']; anchorRect?: Rect; workRegionId?: string }
-export interface AskExtra { exam?: NonNullable<TutorPayload['exam']>; anchorRect?: Rect; speak?: boolean; workRegionId?: string; historyKey?: string; budget?: HelpBudget }
+export interface AskExtra { exam?: NonNullable<TutorPayload['exam']>; anchorRect?: Rect; speak?: boolean; workRegionId?: string; historyKey?: string; budget?: HelpBudget; lesson?: { id: string; topic: string } }
 
 interface Options {
   stateRef: RefObject<DocState>
@@ -513,6 +513,23 @@ export function useNova(o: Options) {
       // the clock started when the student pressed the button (a Full-solution flow passes its budget on)
       const budget = extra?.budget && !extra.budget.signal.aborted && helpCtl.current?.signal === extra.budget.signal ? extra.budget : newBudget()
       const helpDeadline = budget.deadline
+      // ---- live lesson: the lesson's own conversation, one bounded request, diagrams on the page
+      if (intent === 'teach' && extra?.lesson) {
+        const pL = page()
+        const key = `lesson:${extra.lesson.id}`
+        const ctxL: RequestContext = { requestId: uuid(), pageId: pL.id, contentRevision: pL.contentRevision, regionId: 'page', sourceHash: `rev${pL.contentRevision}`, selectionRevision: pL.selectionRevision, interpretationRevision: 0 }
+        const payloadL: TutorPayload = {
+          context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: extra.lesson,
+          problem: null, current: null, plotExpression: null, exam: null, regionIds: [], pageLines: [],
+          history: pL.history.filter((t) => t.problemId === key).slice(-10).map((t) => ({ role: t.role, text: t.text.slice(0, 600) })),
+        }
+        if (extra.anchorRect) anchorRects.current.set(ctxL.requestId, extra.anchorRect)
+        if (extra.speak) speakReplies.current.add(ctxL.requestId)
+        extras.current.set(ctxL.requestId, { ...extra, historyKey: key })
+        setStatus({ state: 'working', message: 'NOVA is preparing the next step…' })
+        await send(payloadL, gen, {}, key, helpDeadline, budget.signal)
+        return
+      }
       if (selectedRegionId) dropClarify(selectedRegionId)
       stopSpeaking()
       const p0 = page()
@@ -712,6 +729,7 @@ export function useNova(o: Options) {
     trace(ctx.requestId, 'help-reply', { ms: res.latencyMs, clarify: !!res.clarify })
     const ex = extras.current.get(ctx.requestId)
     extras.current.delete(ctx.requestId)
+    const lessonId = payload.intent === 'teach' ? payload.lesson?.id : undefined
     if (res.clarify && !res.actions.length) {
       const target = p.regions.find((r) => r.id === res.clarify!.regionId)
       if (!target) return
@@ -754,6 +772,8 @@ export function useNova(o: Options) {
     const CARD = new Set(['add_note', 'speak', 'draw_groups', 'highlight_region', 'write_equation'])
     const replyCards = (t: TutorObject) => t.status === 'active' && CARD.has(t.action.type) && !(t.action.type === 'write_equation' && t.action.purpose === 'completion') && !t.id.startsWith('auto:') && !t.id.startsWith('mark:')
     const retiring = fresh.some((a) => CARD.has(a.type)) ? p.tutorObjects.filter(replyCards).map((t) => t.id) : []
+    // a lesson keeps ONE current diagram: its new diagram replaces the previous one (no pile of cards)
+    if (lessonId && fresh.length) for (const t of p.tutorObjects) if (t.lesson === lessonId && t.status === 'active' && !retiring.includes(t.id)) retiring.push(t.id)
     const pending = { ...p, tutorObjects: p.tutorObjects.filter((t) => !retiring.includes(t.id)) }
     const replaced: string[] = [...retiring]
     for (let k = 0; k < fresh.length; k++) {
@@ -799,6 +819,7 @@ export function useNova(o: Options) {
         action: { ...a, anchorRegionId: anchorId } as TutorAction,
         caption: a === visual && !hasNote && a.type !== 'plot_function' ? noteText : undefined,
         layout: layout.get(a.id) ?? { x: 40, y: 40, w: 300, h: 80, leader: false },
+        ...(lessonId ? { lesson: lessonId } : {}),
       }
     })
     const turns: Turn[] = []
@@ -952,5 +973,5 @@ export function useNova(o: Options) {
 }
 
 export function intentLabel(intent: Intent): string {
-  return { ask: 'Question', hint: 'Give me a hint', explain: 'Explain this', check: 'Check my step', complete: 'Show the next step', plot: 'Graph this line', solve: 'Solve this' }[intent]
+  return { ask: 'Question', hint: 'Give me a hint', explain: 'Explain this', check: 'Check my step', complete: 'Show the next step', plot: 'Graph this line', solve: 'Solve this', teach: 'Teach me' }[intent]
 }

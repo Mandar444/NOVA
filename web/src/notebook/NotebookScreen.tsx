@@ -11,6 +11,7 @@ import { AskPanel } from '../ui/AskPopover'
 import { DictatePanel } from '../ui/DictatePanel'
 import { TypedLayer, TYPED_FONT, measureTyped } from './TypedLayer'
 import { prettyMath } from '../voice/spokenMath'
+import { endsLesson, lessonTopic, loadLesson, saveLesson, type Lesson } from '../tutor/lesson'
 import { questionById, questionForRegion, unattributed, workFor, type QuestionContext } from '../tutor/questionContext'
 import { TestPanel } from '../ui/TestPanel'
 import { StatusPill } from '../ui/StatusPill'
@@ -101,6 +102,9 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const [ask, setAsk] = useState<{ mic: boolean; key: number; text?: string } | null>(null)
   const [dictate, setDictate] = useState<{ mic: boolean; key: number } | null>(null) // "Write on page" by voice
   const [typedEdit, setTypedEdit] = useState<string | null>(null) // a dictated block being edited
+  const [lesson, setLessonState] = useState<Lesson | null>(() => loadLesson(pageId)) // the live lesson on this page
+  useEffect(() => setLessonState(loadLesson(pageId)), [pageId])
+  const setLesson = (l: Lesson | null) => { saveLesson(pageId, l); setLessonState(l) }
   const [typeFor, setTypeFor] = useState<{ regionId: string; text: string } | null>(null) // "Type the expression" for a line
   const [askAbout, setAskAbout] = useState<string | null>(null) // line the conversation is about (null = whole page)
   const [pagesOpen, setPagesOpen] = useState(false)
@@ -396,6 +400,17 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const askFromPanel = (intent: Intent, question: string, o?: { voice?: boolean }) => {
     // asked by voice → NOVA answers out loud too (typed questions stay silent unless "always speak" is on)
     const about = askAbout && page.regions.some((r) => r.id === askAbout) ? askAbout : null
+    // live lesson: "teach me X" starts one; what is said while it runs continues it; "end the lesson" ends it
+    if (!about && intent === 'ask') {
+      if (lesson && endsLesson(question)) { nova.cancel(); setLesson(null); toast('Lesson ended.'); return }
+      const topic = lessonTopic(question)
+      const cur = topic ? { id: shortId('ls'), topic, startedAt: Date.now() } : lesson
+      if (topic) { nova.cancel(); setLesson(cur) } // a new topic: the old lesson's pending answers are dropped
+      if (cur) {
+        const anchor = { x: (-view.tx + 60) / view.scale, y: (-view.ty + 130) / view.scale, w: 10, h: 10 }
+        return void nova.ask('teach', question, null, { lesson: { id: cur.id, topic: cur.topic }, anchorRect: anchor, ...(o?.voice ? { speak: true } : {}) })
+      }
+    }
     const qc = about ? questionOf(about) : null
     if (qc) return void nova.ask(intent, question, null, { ...(o?.voice ? { speak: true } : {}), ...examExtra(qc, about) })
     const exam = about ? undefined : paperQuestionInFocus()
@@ -718,6 +733,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
         onClose={() => setAsk(null)}
         onStop={nova.cancel}
         onShow={(id) => page.regions.some((r) => r.id === id) && showRegion(id)}
+        lesson={lesson?.topic ?? null}
+        onEndLesson={() => { setLesson(null); toast('Lesson ended.') }}
       />
     )
 

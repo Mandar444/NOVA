@@ -79,6 +79,14 @@ export function PlotView({ plot, w, h }: { plot: PlotData; w: number; h: number 
       <text x={w - pad + 4} y={y0 + 4} className="plot-label">x</text>
       <text x={x0 + 4} y={pad - 6} className="plot-label">y</text>
       <g clipPath={`url(#${clipId})`}>
+        {plot.shade && (() => {
+          // the area between the curve and the x-axis from shade.from to shade.to
+          const pts = (series[0]?.segments ?? []).flat().filter((p) => p.x >= plot.shade!.from && p.x <= plot.shade!.to).sort((a, b) => a.x - b.x)
+          if (pts.length < 2) return null
+          const base = Y(Math.min(Math.max(0, yLo), yHi))
+          const d = `M ${X(pts[0].x)} ${base} ` + pts.map((p) => `L ${X(p.x)} ${Y(p.y)}`).join(' ') + ` L ${X(pts[pts.length - 1].x)} ${base} Z`
+          return <path d={d} className="plot-shade" data-testid="plot-shade" />
+        })()}
         {series.map((sr, k) =>
           sr.segments.map((seg, i) =>
             seg.length === 2 && plot.kind === 'implicit' ? (

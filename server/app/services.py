@@ -24,7 +24,7 @@ from .maths.linear import MathError, check_step, fmt, is_isolated, parse_equatio
 from .maths.solve import SolveError, run as solve_run, tokenize as solve_tokenize, verify_content
 from .maths.steps import explained_steps, next_step, solution_steps
 from .providers.bharatcode import parse_json_object, provider
-from .providers.prompts import PRACTICE_INSTRUCTIONS, SOLVE_ANY_INSTRUCTIONS, EXAM_NOTE, EXAM_REVIEW, PAPER_INSTRUCTIONS, RECOGNIZE_INSTRUCTIONS, RECOGNIZE_USER, TUTOR_INSTRUCTIONS
+from .providers.prompts import TEACH_INSTRUCTIONS, PRACTICE_INSTRUCTIONS, SOLVE_ANY_INSTRUCTIONS, EXAM_NOTE, EXAM_REVIEW, PAPER_INSTRUCTIONS, RECOGNIZE_INSTRUCTIONS, RECOGNIZE_USER, TUTOR_INSTRUCTIONS
 from .schemas.models import (
     Action,
     CheckResponse,
@@ -662,6 +662,10 @@ def _validate_actions(raw_actions: Any, req: TutorRequest, known: set[str], answ
                     x0 = float(item["xMin"]) if "xMin" in item else None
                     x1 = float(item["xMax"]) if "xMax" in item else None
                     plot = _plot_payload(clean_math(item.get("expression"), 200), x0, x1)
+                    if "shadeFrom" in item and "shadeTo" in item:
+                        a, b = sorted((float(item["shadeFrom"]), float(item["shadeTo"])))
+                        if plot.xMin <= a < b <= plot.xMax and plot.kind == "function":
+                            plot.shade = {"from": a, "to": b}
                 except (MathError, TypeError, ValueError):
                     continue
                 obj = {"id": aid, "type": typ, "anchorRegionId": anchor, "plot": plot.model_dump()}
@@ -740,6 +744,7 @@ def _clean_figure(item: dict) -> dict | None:
         return out[:limit]
 
     segments = pairs("segments", 32)
+    arrows = pairs("arrows", 16)
     dashed = [p for p in pairs("dashed", 12) if p not in segments and p[::-1] not in segments]
     circles = []
     for c in (item.get("circles") or [])[:4]:
@@ -752,7 +757,7 @@ def _clean_figure(item: dict) -> dict | None:
             continue
         if centre in points and math.isfinite(r) and 0 < r <= 1e4:
             circles.append({"center": centre, "radius": r, "label": clean_text(c.get("label"), 24)})
-    if not segments and not dashed and not circles:
+    if not segments and not dashed and not circles and not arrows:
         return None  # nothing to draw
     xs = [p[0] for p in points.values()] + [points[c["center"]][0] + s * c["radius"] for c in circles for s in (-1, 1)]
     ys = [p[1] for p in points.values()] + [points[c["center"]][1] + s * c["radius"] for c in circles for s in (-1, 1)]
@@ -773,9 +778,44 @@ def _clean_figure(item: dict) -> dict | None:
     right = [n for n in dict.fromkeys(_point_name(x) for x in (item.get("rightAngles") or [])) if n in points][:8]
     notes = [t for t in (clean_text(x, 80) for x in (item.get("notes") or []) if isinstance(x, str)) if t][:5]
     return {
-        "title": clean_text(item.get("title"), 60), "points": points, "segments": segments, "dashed": dashed, "circles": circles,
+        "title": clean_text(item.get("title"), 60), "points": points, "segments": segments, "dashed": dashed, "arrows": arrows, "circles": circles,
         "sideLabels": side_labels, "angleLabels": angle_labels, "rightAngles": right, "notes": notes,
     }
+
+
+_TEACH_KINDS = {"draw_figure", "plot_function", "draw_groups", "write_lines", "write_table"}
+
+
+async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorResponse:
+    topic = (req.lesson.topic if req.lesson else "") or (req.question or "")[:120]
+    lines = [f"LESSON TOPIC: {topic}"]
+    if req.history:
+        lines.append("HISTORY (this lesson, oldest first):")
+        for t in req.history[-10:]:
+            lines.append(f"  {'NOVA' if t.role == 'tutor' else 'student'}: {t.text}")
+    else:
+        lines.append("HISTORY: (the lesson is starting)")
+    lines.append(f"STUDENT: {req.question or '(no words)'}")
+    reply = await provider.generate(TEACH_INSTRUCTIONS, "\n".join(lines), None, max_tokens=1400, request_id=rid)
+    try:
+        obj = parse_json_object(reply.text)
+    except Exception:
+        raise ApiError("INVALID_MODEL_OUTPUT", "NOVA lost its train of thought. Say that again?", rid, retryable=True)
+    say = clean_text(obj.get("say"), 420)
+    question = clean_text(obj.get("question"), 200)
+    if not say and not question:
+        raise ApiError("INVALID_MODEL_OUTPUT", "NOVA could not prepare that step. Try again.", rid, retryable=True)
+    raw = [a for a in (obj.get("actions") or []) if isinstance(a, dict) and a.get("type") in _TEACH_KINDS][:2]
+    for a in raw:
+        a["anchorRegionId"] = "page"  # lesson diagrams belong to the page, never to the student's lines
+    actions = await _verify_written(_validate_actions(raw, req, known, None, None))
+    explanation = (say + (" " + question if question and question not in say else "")).strip()
+    stage = obj.get("stage") if obj.get("stage") in ("probe", "explain", "check", "respond", "recap") else None
+    _DETAIL.set(None)
+    _NOTE.set(None)
+    res = done(explanation, actions, verified="model", model=settings.model)
+    res.lesson = {"topic": clean_text(obj.get("topic"), 120) or topic, "stage": stage, "question": question}
+    return res
 
 
 async def _ask_model(req: TutorRequest, known: set[str], check: CheckResponse | None, values: list | tuple = ()) -> tuple[str, list[dict], str]:
@@ -907,6 +947,10 @@ async def tutor(req: TutorRequest) -> TutorResponse:
         return plot_response(expr)
 
     target = req.current or req.problem
+
+    # ---- live lesson: one bounded reply = teaching words + validated diagram actions + one understanding question
+    if req.intent == "teach":
+        return await _teach(req, known, rid, done)
 
     # ---- notation to settle first: never guess a dx, the scope of a square, or what dy/dx means
     if target and req.intent in ("solve", "complete", "check", "hint", "explain", "ask") and not req.exam:

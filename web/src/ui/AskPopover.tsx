@@ -21,6 +21,8 @@ interface Props {
   onSend: (intent: Intent, question: string, opts?: { voice?: boolean }) => void
   onClose: () => void
   offsetRight?: number // keep clear of a panel on the right (the test panel)
+  lesson?: string | null // the live lesson's topic, when one is running
+  onEndLesson?: () => void
   onStop?: () => void // stop the answer NOVA is working on
   onShow?: (regionId: string) => void // bring the line a reply is about into view
 }
@@ -41,7 +43,7 @@ const HELP_PAGE: { label: string; q: string; tone: string }[] = [
   { label: 'Full solution', q: 'Show me the full worked solution.', tone: 'solution' },
 ]
 
-export function AskPanel({ docked, startWithMic, initialText, turns, status, about, onClearAbout, onSend, onClose, offsetRight, onStop, onShow }: Props) {
+export function AskPanel({ docked, startWithMic, initialText, turns, status, about, onClearAbout, onSend, onClose, offsetRight, onStop, onShow, lesson, onEndLesson }: Props) {
   // the draft belongs to the voice session, not to this panel: closing the panel keeps it (typed or spoken)
   const [voice, session] = useVoice('ask')
   const speech = useSpeakState()
@@ -112,6 +114,35 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
     }
   }
   useEffect(() => () => { doneOp.current = null }, []) // closing the panel voids a pending Done & Ask
+
+  // ---- Live lesson (opt-in): listen → one completed utterance → NOVA thinks → speaks → listen again
+  const [live, setLive] = useState(false)
+  const lastSound = useRef(Date.now())
+  useEffect(() => { if (voice.level > 0.08 || voice.interim) lastSound.current = Date.now() }, [voice.level, voice.interim, voice.draft])
+  useEffect(() => { if (!lesson) setLive(false) }, [lesson])
+  // listen again only when NOVA has finished speaking (never record its own voice) and nothing is pending
+  useEffect(() => {
+    if (!live || status.state === 'working' || finishing || sending.current) return
+    if (speech.status === 'speaking' || speech.status === 'loading') return
+    if (voice.status === 'idle' || (voice.status === 'ready' && !voice.draft.trim())) { lastSound.current = Date.now(); void session.start() }
+  }, [live, status.state, finishing, speech.status, voice.status, voice.draft, session])
+  // one completed utterance: words, then ~1.8 s of quiet → the same exactly-once Done & Ask path (pauses inside it are fine)
+  useEffect(() => {
+    if (!live || voice.status !== 'listening') return
+    const t = setInterval(() => {
+      const st = session.get()
+      if ((st.draft + ' ' + st.interim).trim() && Date.now() - lastSound.current > 1800) void doneAndAsk()
+    }, 250)
+    return () => clearInterval(t)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [live, voice.status])
+  const endLive = (endLesson: boolean) => {
+    setLive(false)
+    doneOp.current = null // a pending Done & Ask is void
+    if (session.get().status === 'listening' || session.get().status === 'transcribing') session.cancel()
+    stopSpeaking()
+    if (endLesson) { onStop?.(); onEndLesson?.() } // pending answers of the lesson are cancelled too
+  }
   useEffect(() => {
     if (!sent) return
     if (turns.length > sent.turns) return setSent(null) // the reply (and the question) are in the thread now
@@ -144,6 +175,19 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
         <button className={`ask-close voice-toggle ${repliesOn ? 'on' : ''}`} aria-pressed={repliesOn} data-testid="voice-replies" aria-label={repliesOn ? 'Spoken replies on (tap to mute)' : 'Spoken replies muted (tap to turn on)'} title={repliesOn ? 'NOVA reads replies aloud when you ask by voice' : 'Spoken replies are muted'} onClick={() => setVoiceReplies(!repliesOn)}>{repliesOn ? '🔊' : '🔇'}</button>
         <button className="ask-close" aria-label="Close Ask NOVA" onClick={onClose}><Icon.close /></button>
       </header>
+      {lesson && (
+        <div className="lesson-bar" data-testid="lesson-bar">
+          <span className="lesson-topic">Lesson: <b>{lesson}</b></span>
+          {!live
+            ? <button className="vb-btn strong" data-testid="live-start" title="NOVA listens, answers out loud, then listens again" onClick={() => setLive(true)}>🎙 Live lesson</button>
+            : <>
+                {(speech.status === 'speaking' || speech.status === 'loading') && <button className="vb-btn" data-testid="live-interrupt" onClick={() => stopSpeaking()}>Interrupt</button>}
+                <button className="vb-btn" data-testid="live-pause" onClick={() => endLive(false)}>Pause</button>
+              </>}
+          <button className="link" data-testid="lesson-end" onClick={() => endLive(true)}>End lesson</button>
+          {live && <span className="voice-note" data-testid="live-state">{busy ? 'NOVA is thinking…' : speech.status === 'speaking' ? 'NOVA is speaking — Interrupt to talk' : voice.status === 'listening' ? 'Listening… (a short pause sends)' : voice.status === 'error' ? 'Voice is not available here — type instead' : '…'}</span>}
+        </div>
+      )}
       <div className="thread" ref={threadRef}>
         {shown.length === 0 && !busy && (
           <div className="thread-empty">

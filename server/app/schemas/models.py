@@ -102,6 +102,7 @@ class PlotPayload(BaseModel):
     intercept: str = ""
     segments: list[list[dict[str, float]]] = []
     checkPoints: list[dict[str, float | str]] = []
+    shade: dict[str, float] | None = None  # area under the curve between {"from", "to"} (teaching diagrams)
 
 
 class PlotResponse(BaseModel):
@@ -132,9 +133,15 @@ class ExamQuestion(Strict):
     reveal: bool = False  # after the test: explain the full solution
 
 
+class LessonContext(Strict):
+    id: Annotated[str, Field(max_length=40)]
+    topic: Annotated[str, Field(max_length=120)]
+
+
 class TutorRequest(Strict):
     context: RequestContext
-    intent: Literal["ask", "hint", "explain", "check", "complete", "plot", "solve"]
+    lesson: LessonContext | None = None
+    intent: Literal["ask", "hint", "explain", "check", "complete", "plot", "solve", "teach"]
     question: Annotated[str, Field(max_length=MAX_QUESTION_CHARS)] = ""
     problem: Reading | None = None
     current: Reading | None = None
@@ -247,6 +254,7 @@ class FigureAction(BaseModel):
     points: Annotated[dict[str, Annotated[list[float], Field(min_length=2, max_length=2)]], Field(min_length=1, max_length=16)]
     segments: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=32)] = []
     dashed: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=12)] = []
+    arrows: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=16)] = []  # direction, motion, tree branches
     circles: Annotated[list[FigureCircle], Field(max_length=4)] = []
     sideLabels: Annotated[list[FigureLabel], Field(max_length=16)] = []
     angleLabels: Annotated[list[FigureAngle], Field(max_length=10)] = []
@@ -272,6 +280,7 @@ class TutorResponse(BaseModel):
     latencyMs: int
     # notation NOVA must settle with the student first (missing dx, scope of a square, dy/dx meaning): nothing computed
     clarify: dict | None = None
+    lesson: dict | None = None  # live lesson: {"topic", "stage", "question"}
 
 
 # ---------------------------------------------------------- capabilities

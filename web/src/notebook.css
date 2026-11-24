@@ -177,3 +177,8 @@
 
 .voice-done { display: flex; gap: 8px; align-items: center; padding: 4px 12px 0; }
 .bubble.student.pending { opacity: .75; }
+
+/* live lesson */
+.lesson-bar { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; padding: 6px 14px; border-bottom: 1px solid var(--nv-hair, #e4e6ea); font-size: 13px; }
+.lesson-bar .lesson-topic { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.plot-shade { fill: rgba(91, 77, 240, .18); stroke: none; }

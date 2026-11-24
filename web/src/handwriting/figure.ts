@@ -121,6 +121,14 @@ export function composeFigure(fig: Figure, style: HandStyle, lib?: GlyphLibrary)
     push(place([ruled(pa, pb, style.seed + i * 3)]), INK.black)
     link(a, b)
   })
+  for (const [a, b] of fig.arrows ?? []) {
+    const pa = P(a), pb = P(b)
+    if (!pa || !pb) continue
+    const u = unit(sub(pb, pa)), n = { x: -u.y, y: u.x }, head = 11
+    const tip = pb, back = { x: tip.x - u.x * head, y: tip.y - u.y * head }
+    push(place([ruled(pa, pb, style.seed + 7), [[back.x + n.x * head * 0.55, back.y + n.y * head * 0.55], [tip.x, tip.y], [back.x - n.x * head * 0.55, back.y - n.y * head * 0.55]]]), INK.blue)
+    link(a, b)
+  }
   for (const [a, b] of fig.dashed ?? []) {
     const pa = P(a), pb = P(b)
     if (pa && pb) push(place(dashes(pa, pb)), INK.blue)

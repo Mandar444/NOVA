@@ -89,6 +89,7 @@ export type TutorAction =
       points: Record<string, [number, number]>
       segments: [string, string][]
       dashed?: [string, string][]
+      arrows?: [string, string][] // direction, motion, tree branches
       circles?: { center: string; radius: number; label?: string }[]
       sideLabels?: { between: [string, string]; text: string }[]
       angleLabels?: { at: string; text: string }[]
@@ -114,6 +115,7 @@ export interface PlotData {
   yMin: number
   yMax: number
   series?: { label: string; segments: { x: number; y: number }[][] }[]
+  shade?: { from: number; to: number } // area under the curve (teaching diagrams)
   points?: PlotPoint[]
   note?: string
   // v1 (linear only) fields, still present on older notebooks
@@ -135,6 +137,7 @@ export interface TutorObject {
   action: TutorAction
   layout: Rect & { leader: boolean }
   caption?: string
+  lesson?: string // the live lesson this diagram belongs to (its newer diagram replaces it)
 }
 
 export interface Turn {
