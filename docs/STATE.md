@@ -359,3 +359,14 @@ Browser evidence (local, REAL BharatCode, typed, one session, qa/lesson6.cjs):
 - Regressions: lesson routing (fractions/confused/switches/reload/end/phone) pass; question isolation + saved ink (hw_questions) pass; phone 390 px diagram fully visible Ask open & closed (62e1ebe run).
 Remaining: provider latency 7–26 s per turn (app ≤ 10 ms server-side); after the last fix (caption kept out of the question text) only unit-tested; downhill slope label "slope = your turn" overlaps the line (cosmetic); BharatCode outage once during QA (ConnectError). Real microphone/speaker: UNVERIFIED.
 Tests: server 304, web 109.
+
+## Final lesson checks — tested revision 764bff0 (2026-11-24, local only, NOT deployed; live is still 6321316)
+Commits: 79dfbe7 slope result moved from the sloped line into the title ("slope = rise ÷ run = your turn"); a88a5aa keys: a calculation named in the question sets the exact key, a drawn-example key is verified only when the model's answer agrees, fraction-bar totals verified, caption names only changed parts; 764bff0 the question shown is always the question checked.
+Browser (one session, qa/lesson7.cjs, local build, REAL BharatCode, typed; backend restarted on 764bff0, clean tree):
+- Negative slope: diagram "slope = rise ÷ run = your turn", 3 across / 6 down, fully visible; key −2 verified; answer not visible before the attempt; shown question = checked question. "-2" → "Yes — -2 is right." in 73 ms; continuation 7.9 s (provider 7.80 s, 1 call), no second verdict, old question not repeated.
+- Fraction 1/2 + 1/3: bars in sixths, "together = your turn", words "halves and thirds have been changed into sixths… 3/6, 2/6"; key 5/6 verified, hidden before; "5/6" → "Yes — 5/6 is right." in 77 ms; continuation 5.8 s (provider 5.66 s, 1 call); no second verdict, old question not repeated.
+- Phone 390 px (emulation): downhill diagram and title fully visible with Ask open and closed, no overlap/clipping, no horizontal scroll. Desktop label also clear.
+- Lesson-routing regression on 764bff0: fractions → "I don't get it" → differentiation → answer → integration → probability → reload → continue → end → normal Ask → phone: all replied, no errors.
+Found and fixed during this round (before the final run): a "what is 6 ÷ 2?" question had been keyed −3 from the drawing and "-3" marked right; the fraction check had no verified key; the bubble's own trailing question differed from the checked one.
+Remaining: a question worded "how many shaded parts … out of 6?" is keyed 5/6, so a bare "5" would get "Not quite" (wording ambiguity, not reproduced as a failure); provider latency 4.3–9.9 s per turn in this run (app server time ≤ 12 ms); real microphone/speaker UNVERIFIED.
+Tests: server 309, web 109 (web unchanged since 56c2666).
