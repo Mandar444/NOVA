@@ -528,7 +528,7 @@ export function useNova(o: Options) {
         const ctxL: RequestContext = { requestId: uuid(), pageId: pL.id, contentRevision: pL.contentRevision, regionId: 'page', sourceHash: `rev${pL.contentRevision}`, selectionRevision: pL.selectionRevision, interpretationRevision: 0 }
         const payloadL: TutorPayload = {
           context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: { ...extra.lesson, state: loadLessonState(extra.lesson.id) },
-          problem: null, current: null, plotExpression: null, exam: null, regionIds: [], pageLines: [],
+          problem: null, current: null, plotExpression: null, exam: extra.exam ?? null, regionIds: [], pageLines: [],
           history: pL.history.filter((t) => t.problemId === key).slice(-10).map((t) => ({ role: t.role, text: t.text.slice(0, 600) })),
         }
         if (extra.anchorRect) anchorRects.current.set(ctxL.requestId, extra.anchorRect)
@@ -783,6 +783,10 @@ export function useNova(o: Options) {
     const retiring = fresh.some((a) => CARD.has(a.type)) ? p.tutorObjects.filter(replyCards).map((t) => t.id) : []
     // a lesson keeps ONE current diagram: its new diagram replaces the previous one (no pile of cards)
     if (lessonId && fresh.length) for (const t of p.tutorObjects) if (t.lesson === lessonId && t.status === 'active' && !retiring.includes(t.id)) retiring.push(t.id)
+    // a different lesson's diagram is never presented as this lesson's visual (even when this turn draws nothing)
+    if (lessonId) for (const t of p.tutorObjects) if (t.lesson && t.lesson !== lessonId && t.status === 'active' && !retiring.includes(t.id)) retiring.push(t.id)
+    // a new example that could not be drawn: the old picture no longer matches the words, so it goes too
+    if (lessonId && !fresh.length && res.lesson?.diagram === 'rejected') for (const t of p.tutorObjects) if (t.lesson === lessonId && t.status === 'active' && !retiring.includes(t.id)) retiring.push(t.id)
     const pending = { ...p, tutorObjects: p.tutorObjects.filter((t) => !retiring.includes(t.id)) }
     const replaced: string[] = [...retiring]
     for (let k = 0; k < fresh.length; k++) {

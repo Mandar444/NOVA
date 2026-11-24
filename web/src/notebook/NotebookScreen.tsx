@@ -192,16 +192,26 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     const x1 = Math.max(...objs.map((t) => t.layout.x + t.layout.w)), y1 = Math.max(...objs.map((t) => t.layout.y + t.layout.h))
     // the part of the workspace nothing covers (the Ask panel sits on the right, or over the bottom on a phone)
     const visW = size.w - ((ask || dictate) && !phone ? 432 : 0)
-    const visH = (ask && phone ? size.h * 0.38 : size.h) - (phone ? 80 : 110) // never behind the bottom toolbar
+    const ws = document.querySelector('[data-testid=workspace]')?.getBoundingClientRect()
+    const sheetTop = phone && ask ? document.querySelector('.ask-panel.sheet-mode')?.getBoundingClientRect().top : undefined
+    const visH = (ws && sheetTop !== undefined ? sheetTop - ws.top : size.h) - (phone ? (ask ? 0 : 80) : 110) // never behind the sheet or bottom toolbar
+    const top = phone ? 64 : 0 // the phone header floats over the page
+    const lessonBatch = objs.some((t) => t.lesson)
     setView((v) => {
       const pad = 24
       let { tx, ty } = v
+      // a lesson diagram that cannot fit at this zoom is shown whole, slightly smaller (never under 60 %)
+      if (lessonBatch) {
+        const need = Math.max((x1 - x0) / (visW - 2 * pad), (y1 - y0) / (visH - top - 2 * pad))
+        const scale = need * v.scale > 1 ? Math.max(0.6, Math.min(v.scale, 1 / need)) : v.scale
+        if (scale !== v.scale) { tx = pad - x0 * scale; ty = top + pad - y0 * scale; return { ...v, scale, tx, ty } }
+      }
       const sx = tx + x0 * v.scale, sw = (x1 - x0) * v.scale
       const sy = ty + y0 * v.scale, sh = (y1 - y0) * v.scale
       if (sx + sw > visW - pad) tx += visW - pad - (sx + sw)
       if (tx + x0 * v.scale < pad) tx = pad - x0 * v.scale // too wide to fit: show its start
       if (sy + sh > visH - pad) ty += visH - pad - (sy + sh)
-      if (ty + y0 * v.scale < pad) ty = pad - y0 * v.scale
+      if (ty + y0 * v.scale < top + pad) ty = top + pad - y0 * v.scale
       return tx === v.tx && ty === v.ty ? v : { ...v, tx, ty }
     })
   }
@@ -420,6 +430,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
       if (lesson && endsLesson(question)) { nova.cancel(); setLesson(null); toast('Lesson ended.'); return }
       const cur = lesson
       if (cur) {
+        const t = activeTestFor(state, pageId)
+        if (t && t.status !== 'finished') { toast('Lessons are off while this test is open. Finish the test first.'); return }
         return void nova.ask('teach', question, null, { lesson: { id: cur.id, topic: cur.topic }, anchorRect: lessonAnchor(), ...(o?.voice ? { speak: true } : {}) })
       }
     }

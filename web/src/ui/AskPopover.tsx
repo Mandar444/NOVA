@@ -168,7 +168,7 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
   const shown = turns.slice(-24)
   const boxText = voice.interim ? `${text} ${voice.interim}`.trim() : text
   return (
-    <aside className={docked ? 'ask-panel' : 'ask-panel sheet-mode'} style={docked && offsetRight ? { right: offsetRight } : undefined} onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="Ask NOVA">
+    <aside className={(docked ? 'ask-panel' : 'ask-panel sheet-mode') + (lesson ? ' lesson-on' : '')} style={docked && offsetRight ? { right: offsetRight } : undefined} onPointerDown={(e) => e.stopPropagation()} role="dialog" aria-label="Ask NOVA">
       {!docked && <span className="sheet-grip" aria-hidden="true" />}
       <header className="ask-head">
         <span className="ask-badge" aria-hidden="true"><img src="/nova-icon.png" alt="" /></span>

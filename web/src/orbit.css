@@ -601,3 +601,7 @@ button:disabled { opacity: 0.35; }
   .ob-home-main { padding: 4px 16px 40px; gap: 22px; }
   .ob-shelf-head { flex-wrap: wrap; }
 }
+
+/* phone: during a lesson the sheet stays low so the lesson diagram above it stays visible (even while typing) */
+.phone .ask-panel.sheet-mode.lesson-on, .ask-panel.sheet-mode.lesson-on,
+.phone .ask-panel.sheet-mode.lesson-on:focus-within, .ask-panel.sheet-mode.lesson-on:focus-within { max-height: 46dvh !important; }

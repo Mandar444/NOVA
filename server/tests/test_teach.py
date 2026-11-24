@@ -50,7 +50,8 @@ def test_fraction_bar_and_shaded_area(monkeypatch):
     j, _ = teach(monkeypatch, "Teach me fractions", {"say": "Cut a chapati into 4 equal parts and eat 1. You ate 1/4 of it.", "question": "How much is left?",
                                                      "example": {"kind": "fraction", "parts": 4, "shaded": 1}, "actions": []}, topic="fractions")
     f = j["actions"][0]
-    assert f["type"] == "draw_figure" and f["title"] == "1 of 4 equal parts = 1/4" and len(f["dashed"]) == 1 and f["hideNames"]
+    # a question is being asked about this bar: the picture shows the parts, not the answer
+    assert f["type"] == "draw_figure" and f["title"] == "a whole in 4 equal parts" and len(f["dashed"]) == 1 and f["hideNames"]
     j, _ = teach(monkeypatch, "Teach me integration", {"say": "The area under y = x² from 0 to 2 is what we add up.", "question": "",
                                                        "example": {"kind": "area", "expression": "y = x^2", "from": 0, "to": 2}, "actions": []}, topic="integration")
     assert j["actions"][0]["plot"]["shade"] == {"from": 0.0, "to": 2.0}
@@ -78,7 +79,7 @@ def test_answer_is_checked_before_the_turn_and_old_questions_are_cleared(monkeyp
     assert "ANSWER CHECK: CORRECT" in fake.prompts[0]
     assert "pending_question" not in j["lesson"]["state"] and "expected_answer" not in j["lesson"]["state"]  # never re-asked
     _, fake = teach(monkeypatch, "8", {"say": "Not quite.", "question": "", "example": None}, state=st)
-    assert "ANSWER CHECK: INCORRECT" in fake.prompts[0] and "right answer is 2" in fake.prompts[0]
+    assert "ANSWER CHECK: INCORRECT" in fake.prompts[0] and ": 2." in fake.prompts[0] and "Only their final number is known" in fake.prompts[0]
     _, fake = teach(monkeypatch, "I have no idea", {"say": "Let us go slowly.", "question": "", "example": None}, state=st)
     assert "do not quiz" in fake.prompts[0]
 
@@ -102,3 +103,68 @@ def test_confused_or_simpler_requests_get_teaching_not_a_quiz(monkeypatch):
         j, _ = teach(monkeypatch, said, {"say": "Think of 2 equal pieces. Both pieces make the whole bar, 2/2 = 1. So how much is shaded?",
                                           "question": "How much is shaded?", "example": None})
         assert j["lesson"]["question"] == "" and not j["explanation"].endswith("?") and "pending_question" not in j["lesson"]["state"], said
+
+
+def test_a_check_shows_the_givens_but_never_the_answer(monkeypatch):
+    j, _ = teach(monkeypatch, "ask me one", {"say": "This line goes up 8 for 4 across, so the slope is 2. Now you try.", "question": "What is the slope of this line?",
+                                             "example": {"kind": "slope", "rise": 8, "run": 4}, "state": {"asks": "slope", "expected_answer": "5"}})
+    labels = [l["text"] for a in j["actions"] for l in a.get("sideLabels", [])]
+    assert "slope = your turn" in labels and not any("= 2" in x for x in labels)  # givens only
+    assert "slope is 2" not in j["explanation"] and j["explanation"].endswith("?")
+    st = j["lesson"]["state"]
+    assert st["expected_answer"] == "2" and st["key_verified"] == "yes"  # key from the drawn example, not the model's "5"
+
+
+def test_answer_reading_is_strict():
+    from app.services import student_answer, lesson_answer_check
+    from fractions import Fraction
+    for r in ("2", "2.0", "4/2", "My answer is 2; rise is 6 and run is 3", "is it 2?"):
+        assert student_answer(r) == Fraction(2), r
+    assert student_answer("6 and 3") is None
+    assert lesson_answer_check("Q?", "2", "6 and 3", True).startswith("UNCLEAR")
+    assert "not independently checked" in lesson_answer_check("Q?", "2", "3", False)
+    assert "Only their final number is known" in lesson_answer_check("Q?", "2", "3", True)
+
+
+def test_lessons_refused_during_an_unrevealed_test(monkeypatch):
+    fake = Fake("{}")
+    monkeypatch.setattr(services, "provider", fake)
+    b = {"context": {"requestId": str(uuid.uuid4()), "pageId": "p", "contentRevision": 1, "regionId": "page", "sourceHash": "h", "selectionRevision": 0, "interpretationRevision": 0},
+         "intent": "teach", "question": "go on", "lesson": {"id": "ls1", "topic": "slope"}, "problem": None, "current": None, "history": [],
+         "plotExpression": None, "exam": {"id": "q1", "number": "1", "text": "Find the slope", "answer": "2", "reveal": False}, "regionIds": [], "pageLines": []}
+    r = client.post("/api/v1/tutor", json=b)
+    assert r.status_code >= 400 and fake.prompts == []
+
+
+def test_a_check_drops_the_result_even_in_words(monkeypatch):
+    j, _ = teach(monkeypatch, "teach me 1/2 + 1/3", {"say": "Cut both bars into 6 parts. 1/2 becomes 3/6 and 1/3 becomes 2/6, so together we have 5 of the 6 pieces. How many shaded pieces now?",
+                                                    "question": "How many shaded pieces are there now, out of 6?", "example": {"kind": "fraction_add", "a": "1/2", "b": "1/3"}, "state": {"asks": "other", "expected_answer": "5/6"}}, topic="fractions")
+    assert "5 of the 6" not in j["explanation"] and "Cut both bars into 6 parts." in j["explanation"]
+    assert j["actions"][0]["title"] == "1/2 + 1/3 = your turn" and j["lesson"]["state"]["key_verified"] == "no"
+
+
+def test_givens_stated_only_in_the_question_still_draw(monkeypatch):
+    j, _ = teach(monkeypatch, "3", {"say": "Yes, 3 is correct!", "question": "A new staircase rises 8 while going 4 across. What is its slope?",
+                                     "example": {"kind": "slope", "rise": 8, "run": 4}, "state": {"asks": "slope"}})
+    assert j["lesson"]["diagram"] == "ok" and "slope = your turn" in [l["text"] for l in j["actions"][0]["sideLabels"]]
+
+
+def test_an_explanation_without_the_result_draws_the_givens_only(monkeypatch):
+    j, _ = teach(monkeypatch, "teach me 1/2 + 1/3", {"say": "Both bars must be cut into the same number of parts: 1/2 and 1/3 become sixths.", "question": "",
+                                                    "example": {"kind": "fraction_add", "a": "1/2", "b": "1/3"}}, topic="fractions")
+    assert j["lesson"]["diagram"] == "ok" and j["actions"][0]["title"] == "1/2 + 1/3 = your turn"
+
+
+def test_no_drawing_means_no_pointing_at_one(monkeypatch):
+    j, _ = teach(monkeypatch, "Teach me integration", {"say": "Look at the rectangle: its base runs from 0 to 2, and its height is 3.", "question": "What is its area?",
+                                                         "example": None}, topic="integration")
+    assert j["actions"] == [] or all(a["type"] == "speak" for a in j["actions"])
+    assert j["explanation"].startswith("Picture a rectangle: its base runs from 0 to 2")
+
+
+def test_a_negative_answer_is_hidden_and_the_question_is_asked_once(monkeypatch):
+    j, _ = teach(monkeypatch, "2", {"say": "Yes, 2 is right! Going down 6 for 3 across gives slope \u22126 \u00f7 3, which is \u22122. A line goes down 8 while you walk 4 across. What is its slope?",
+                                     "question": "A line goes down 8 while you walk 4 across. What is its slope?",
+                                     "example": {"kind": "slope", "rise": -8, "run": 4}, "state": {"asks": "slope"}})
+    assert "\u22122" not in j["explanation"] and j["lesson"]["state"]["expected_answer"] == "-2"
+    assert j["explanation"].count("What is its slope?") == 1

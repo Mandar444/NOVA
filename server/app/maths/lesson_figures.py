@@ -28,7 +28,7 @@ def _mentions(say: str, *nums: Fraction) -> bool:
     return all(_fmt(n) in found or str(float(n)).rstrip("0").rstrip(".") in found for n in nums)
 
 
-def _slope(ex: dict, say: str):
+def _slope(ex: dict, say: str, reveal: bool = True):
     rise, run = _num(ex.get("rise")), _num(ex.get("run"))
     if rise is None or run is None or run == 0 or rise == 0 or not _mentions(say, abs(rise), abs(run)):
         return None
@@ -41,11 +41,11 @@ def _slope(ex: dict, say: str):
             "dashed": [["O", "R"], ["R", "T"]],  # the step that measures it
             "sideLabels": [{"between": ["O", "R"], "text": f"{_fmt(abs(run))} across"},
                            {"between": ["R", "T"], "text": f"{_fmt(abs(rise))} {up}"},
-                           {"between": ["O", "T"], "text": f"slope = {_fmt(rise)}/{_fmt(abs(run))} = {_fmt(s)}"}],
+                           {"between": ["O", "T"], "text": f"slope = {_fmt(rise)}/{_fmt(abs(run))} = {_fmt(s)}" if reveal else "slope = your turn"}],
             "hideNames": True}
 
 
-def _fraction(ex: dict, say: str):
+def _fraction(ex: dict, say: str, reveal: bool = True):
     parts, shaded = _num(ex.get("parts")), _num(ex.get("shaded"))
     if parts is None or shaded is None or parts.denominator != 1 or shaded.denominator != 1 or not 2 <= parts <= 12 or not 0 <= shaded <= parts:
         return None
@@ -58,18 +58,18 @@ def _fraction(ex: dict, say: str):
         pts[f"U{i}"] = [i, 1]
     segs = [["B0", f"B{n}"], ["U0", f"U{n}"]] + [[f"B{i}", f"U{i}"] for i in range(n + 1)]
     hatch = [[f"B{i}", f"U{i + 1}"] for i in range(k)]  # each shaded part is hatched
-    return {"type": "draw_figure", "anchorRegionId": "page", "title": f"{k} of {n} equal parts = {k}/{n}",
+    return {"type": "draw_figure", "anchorRegionId": "page", "title": f"{k} of {n} equal parts = {k}/{n}" if reveal else f"a whole in {n} equal parts",
             "points": pts, "segments": segs, "dashed": hatch, "hideNames": True}
 
 
-def _groups(ex: dict, say: str):
+def _groups(ex: dict, say: str, reveal: bool = True):
     g, each = _num(ex.get("groups")), _num(ex.get("each"))
     if g is None or each is None or g.denominator != 1 or each.denominator != 1 or not 2 <= g <= 4 or not 1 <= each <= 8 or not _mentions(say, g, each):
         return None
-    return {"type": "draw_groups", "anchorRegionId": "page", "groups": ["●" * int(each)] * int(g), "caption": f"{int(g)} groups of {int(each)} = {int(g * each)}"}
+    return {"type": "draw_groups", "anchorRegionId": "page", "groups": ["●" * int(each)] * int(g), "caption": f"{int(g)} groups of {int(each)}" + (f" = {int(g * each)}" if reveal else " = your turn")}
 
 
-def _area(ex: dict, say: str):
+def _area(ex: dict, say: str, reveal: bool = True):
     expr = str(ex.get("expression") or "").strip()
     a, b = _num(ex.get("from")), _num(ex.get("to"))
     if not expr or a is None or b is None or a >= b or not _mentions(say, a, b):
@@ -79,7 +79,7 @@ def _area(ex: dict, say: str):
     return {"type": "plot_function", "anchorRegionId": "page", "expression": expr, "xMin": lo - pad, "xMax": hi + pad, "shadeFrom": lo, "shadeTo": hi}
 
 
-def _tree(ex: dict, say: str):
+def _tree(ex: dict, say: str, reveal: bool = True):
     br = ex.get("branches")
     if not isinstance(br, list) or not 2 <= len(br) <= 4:
         return None
@@ -112,25 +112,25 @@ def _bar(prefix: str, parts: int, shaded: int, y: float, pts: dict, segs: list, 
     hatch += [[f"{prefix}{i}", f"{prefix}{i + 1}t"] for i in range(shaded)]
 
 
-def _fraction_add(ex: dict, say: str):
+def _fraction_add(ex: dict, say: str, reveal: bool = True):
     a, b = _num(ex.get("a")), _num(ex.get("b"))
     if a is None or b is None or not 0 < a <= 1 or not 0 < b <= 1 or a + b > 2:
         return None
     total = a + b
     from math import lcm
     d = lcm(a.denominator, b.denominator)
-    if d > 12 or _fmt(total) not in say:
-        return None  # the words must state the result the picture shows
+    if d > 12 or (reveal and _fmt(total) not in say):
+        return None  # a worked explanation must state the result the picture shows
     ka, kb = int(a * d), int(b * d)
     pts, segs, hatch = {}, [], []
     _bar("A", d, ka, 4.4, pts, segs, hatch)
     _bar("B", d, kb, 2.2, pts, segs, hatch)
-    _bar("S", d, min(d, ka + kb), 0, pts, segs, hatch)
-    return {"type": "draw_figure", "anchorRegionId": "page", "title": f"{_fmt(a)} + {_fmt(b)} = {ka}/{d} + {kb}/{d} = {_fmt(total)}",
+    _bar("S", d, min(d, ka + kb) if reveal else 0, 0, pts, segs, hatch)
+    return {"type": "draw_figure", "anchorRegionId": "page", "title": f"{_fmt(a)} + {_fmt(b)} = {ka}/{d} + {kb}/{d} = {_fmt(total)}" if reveal else f"{_fmt(a)} + {_fmt(b)} = your turn",
             "points": pts, "segments": segs, "dashed": hatch,
             "sideLabels": [{"between": ["A0t", f"A{d}t"], "text": f"{_fmt(a)} = {ka}/{d}"},
                            {"between": ["B0t", f"B{d}t"], "text": f"{_fmt(b)} = {kb}/{d}"},
-                           {"between": ["S0", f"S{d}"], "text": f"together {ka + kb}/{d}" + (f" = {_fmt(total)}" if _fmt(total) != f"{ka + kb}/{d}" else "")}],
+                           {"between": ["S0", f"S{d}"], "text": (f"together {ka + kb}/{d}" + (f" = {_fmt(total)}" if _fmt(total) != f"{ka + kb}/{d}" else "")) if reveal else "together = your turn"}],
             "hideNames": True}
 
 
@@ -156,12 +156,40 @@ def unsupported_claims(say: str, drawn: set[str]) -> str:
 BUILDERS = {"fraction_add": _fraction_add, "slope": _slope, "fraction": _fraction, "groups": _groups, "area": _area, "tree": _tree}
 
 
-def build(example: object, say: str) -> tuple[dict | None, str]:
-    """(diagram action or None, why). Unknown kinds → (None, "other") so free diagrams may be considered."""
+def build(example: object, say: str, reveal: bool = True) -> tuple[dict | None, str]:
+    """(diagram action or None, why). reveal=False during an understanding check: givens only, the result is withheld.
+    Unknown kinds → (None, "other") so free diagrams may be considered."""
     if not isinstance(example, dict):
         return None, "none"
     kind = str(example.get("kind") or "").lower()
     if kind not in BUILDERS:
         return None, "other"
-    act = BUILDERS[kind](example, say or "")
+    act = BUILDERS[kind](example, say or "", reveal)
     return act, ("ok" if act else "rejected")
+
+
+def result_of(example: object) -> str | None:
+    """The quantity the drawn example works out (slope, fraction, sum, total) — exact, from its validated numbers."""
+    kind = str(example.get("kind") or "").lower() if isinstance(example, dict) else ""
+    return answer_key(example, {"slope": "slope", "fraction": "fraction", "fraction_add": "sum", "groups": "total"}.get(kind))
+
+
+def answer_key(example: object, asks: str | None) -> str | None:
+    """The exact answer to a question ABOUT the drawn example, computed from its validated numbers (exact arithmetic) —
+    only when the question asks for the quantity the example defines. None otherwise."""
+    if not isinstance(example, dict) or not asks:
+        return None
+    kind, asks = str(example.get("kind") or "").lower(), asks.lower()
+    if kind == "slope" and asks in ("slope", "gradient"):
+        rise, run = _num(example.get("rise")), _num(example.get("run"))
+        return _fmt(rise / run) if rise is not None and run else None
+    if kind == "fraction" and asks in ("fraction", "shaded"):
+        p, k = _num(example.get("parts")), _num(example.get("shaded"))
+        return _fmt(k / p) if p and k is not None else None
+    if kind == "fraction_add" and asks in ("sum", "total", "result"):
+        a, b = _num(example.get("a")), _num(example.get("b"))
+        return _fmt(a + b) if a is not None and b is not None else None
+    if kind == "groups" and asks in ("total", "product"):
+        g, e = _num(example.get("groups")), _num(example.get("each"))
+        return _fmt(g * e) if g is not None and e is not None else None
+    return None
