@@ -105,3 +105,11 @@ def test_the_bars_total_is_a_verified_key(monkeypatch):
 def test_quarters_caption_names_only_what_changed():
     sc = _scene("fraction_add", {"a": "1/2", "b": "1/4"}, say="3/4")
     assert sc["caption"].startswith("On the page, the halves have been changed into quarters:")
+
+
+def test_the_shown_question_is_the_checked_question(monkeypatch):
+    j, _ = teach(monkeypatch, "ask me", {"say": "Both bars are cut into 6 equal pieces: 3/6 and 2/6. Count the shaded pieces. How many sixths in total?",
+                                         "question": "What do the bars add up to?", "example": {"kind": "fraction_add", "a": "1/2", "b": "1/3"},
+                                         "state": {"asks": "sum", "expected_answer": "5/6"}}, topic="fractions")
+    assert j["explanation"].endswith("Count the shaded pieces. What do the bars add up to?") and "How many sixths" not in j["explanation"]
+    assert j["explanation"].count("?") == 1

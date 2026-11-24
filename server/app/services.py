@@ -937,7 +937,13 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     say, _ = lesson_scene.align(say, sc)  # the words agree with what is really on the page (or describe, when nothing is)
     if question:
         question, _ = lesson_scene.align(question, {**sc, "caption": None})  # describe, never caption, inside the question
-    explanation = (say + (" " + question if question and question not in say and not say.rstrip().endswith("?") else "")).strip()
+    if question and question not in say:
+        # the student sees exactly the question that is checked: the words' own trailing question(s) give way to it
+        sents = re.split(r"(?<=[.!?])\s+", say.strip())
+        while sents and sents[-1].rstrip().endswith("?"):
+            sents.pop()
+        say = " ".join(sents)
+    explanation = (say + (" " + question if question and question not in say else "")).strip()
     stage = obj.get("stage") if obj.get("stage") in ("probe", "explain", "check", "respond", "recap") else None
     _DETAIL.set(None)
     _NOTE.set(None)
