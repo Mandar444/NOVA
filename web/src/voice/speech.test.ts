@@ -23,6 +23,9 @@ describe('voice choice', () => {
   it('falls back sensibly', () => {
     expect(pickVoice([v('en-US'), v('en-IN')], 'en-IN')?.lang).toBe('en-IN')
     expect(pickVoice([v('en-US'), v('en-GB')], 'en-IN')?.lang).toBe('en-US')
+    // an Indian accent comes first: Indian English, else Hindi reading English — before any US/UK voice
+    expect(pickVoice([v('en-US'), v('hi-IN'), v('en-GB')], 'en-IN')?.lang).toBe('hi-IN')
+    expect(pickVoice([v('hi-IN'), v('en-IN'), v('en-US')], 'en-IN')?.lang).toBe('en-IN')
     expect(pickVoice([v('fr-FR', true, true), v('en-GB', false)], 'hi-IN')?.lang).toBe('en-GB')
     expect(pickVoice([], 'en-IN')).toBeUndefined()
   })

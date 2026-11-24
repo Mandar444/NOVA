@@ -82,10 +82,19 @@ export function loadVoices(): Promise<SpeechSynthesisVoice[]> {
 /** Best voice for the language: exact match (local voices first), then the same language, then any English, then default. */
 export function pickVoice(voices: SpeechSynthesisVoice[], lang: string): SpeechSynthesisVoice | undefined {
   const l = lang.toLowerCase(), base = l.split('-')[0]
-  const rank = (v: SpeechSynthesisVoice) => (v.localService ? 0 : 1)
+  const norm = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().replace('_', '-')
+  // natural/online voices sound far better than the old desktop ones (Edge: "Neerja/Prabhat Online (Natural)")
+  const rank = (v: SpeechSynthesisVoice) => (/natural|neural|online/i.test(v.name) ? 0 : v.localService ? 1 : 2)
   const by = (f: (v: SpeechSynthesisVoice) => boolean) => voices.filter(f).sort((a, b) => rank(a) - rank(b))[0]
-  return by((v) => v.lang.toLowerCase().replace('_', '-') === l) ?? by((v) => v.lang.toLowerCase().startsWith(base)) ?? by((v) => v.lang.toLowerCase().startsWith('en')) ?? voices.find((v) => v.default)
+  if (l === 'en-in') {
+    // an Indian accent first: Indian-English voice, else a Hindi voice (it reads English with an Indian accent)
+    return by((v) => norm(v) === 'en-in') ?? by((v) => norm(v) === 'hi-in') ?? by((v) => norm(v).startsWith('en')) ?? voices.find((v) => v.default)
+  }
+  return by((v) => norm(v) === l) ?? by((v) => norm(v).startsWith(base)) ?? by((v) => norm(v).startsWith('en')) ?? voices.find((v) => v.default)
 }
+
+/** Is this voice an Indian accent? (Indian English, or Hindi reading English) */
+export const isIndianVoice = (v: SpeechSynthesisVoice | undefined) => !!v && /^(en|hi)[-_]in$/i.test(v.lang)
 
 export function replyLang(): string {
   try {

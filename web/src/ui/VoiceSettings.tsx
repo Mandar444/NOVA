@@ -1,7 +1,7 @@
 // How NOVA sounds: which of this device's voices, and how fast. Saved on this device. Free (the browser's own voices).
 
 import { useEffect, useState } from 'react'
-import { RATE_MAX, RATE_MIN, activeVoice, chosenVoiceURI, loadVoices, setChosenVoice, setVoiceRate, speak, stopSpeaking, useSpeakState, voiceRate } from '../voice/speech'
+import { RATE_MAX, RATE_MIN, activeVoice, isIndianVoice, chosenVoiceURI, loadVoices, setChosenVoice, setVoiceRate, speak, stopSpeaking, useSpeakState, voiceRate } from '../voice/speech'
 
 export function VoiceSettings({ onClose }: { onClose: () => void }) {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([])
@@ -23,9 +23,15 @@ export function VoiceSettings({ onClose }: { onClose: () => void }) {
         </select>
       </label>
       <div className="vs-note" data-testid="voice-active">
-        {current ? <>Speaking with <b>{current.name}</b> ({current.lang}).</> : 'No voice available on this device.'}
-        {!hasIndian && voices.length > 0 && <> This device has no Indian-English voice, so the accent will differ.</>}
+        {current ? <>Speaking with <b>{current.name}</b> ({current.lang}){isIndianVoice(current) ? ' — Indian accent' : ''}.</> : 'No voice available on this device.'}
+        {current && /^hi/i.test(current.lang) && <> This device has no Indian-English voice, so a Hindi voice reads the English — the accent is Indian.</>}
       </div>
+      {!hasIndian && voices.length > 0 && (
+        <div className="vs-note" data-testid="voice-indian-help">
+          For a clearer Indian-English voice (free): use <b>Microsoft Edge</b> (it has “Neerja” and “Prabhat”), or on Windows open
+          Settings → Time &amp; language → Speech → <b>Add voices</b> → English (India). On Android, Chrome uses Google's Indian English voice.
+        </div>
+      )}
       <label className="vs-row">
         <span>Speed {rate.toFixed(2)}×</span>
         <input data-testid="voice-rate" type="range" min={RATE_MIN} max={RATE_MAX} step={0.05} value={rate} onChange={(e) => { const r = Number(e.target.value); setRate(r); setVoiceRate(r) }} />
