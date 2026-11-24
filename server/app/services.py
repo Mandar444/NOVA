@@ -19,7 +19,7 @@ from .maths.arith import check_arith, looks_arithmetic
 from .maths.hints import arith_hint
 from .maths.notation import differential_equation, notation_issue
 from .maths.worked import worked_solution
-from .maths import lesson_figures
+from .maths import lesson_figures, lesson_scene
 from .maths.graph import graph
 from .maths.linear import MathError, check_step, fmt, is_isolated, parse_equation, solution_set
 from .maths.solve import SolveError, run as solve_run, tokenize as solve_tokenize, verify_content
@@ -812,6 +812,32 @@ def student_answer(reply: str):
     return nums.pop() if len(nums) == 1 else None  # one number in a short sentence; several → unclear
 
 
+def lesson_ack(state: dict | None, reply: str, exam=None) -> dict:
+    """An immediate, exact verdict on the student's answer — only when the key was independently verified and the reply
+    gives one clear answer. Never during an unrevealed test. No model call."""
+    st = state or {}
+    none = {"verdict": None, "text": None}
+    if (exam and not exam.reveal) or st.get("key_verified") != "yes" or not st.get("pending_question") or not st.get("expected_answer"):
+        return none
+    if _GIVE_UP.search(reply or ""):
+        return none
+    from fractions import Fraction
+    got = student_answer(reply or "")
+    try:
+        want = Fraction(st["expected_answer"].replace(" ", ""))
+    except (ValueError, ZeroDivisionError):
+        return none
+    if got is None:
+        return none
+    shown = str(got.numerator) if got.denominator == 1 else f"{got.numerator}/{got.denominator}"
+    if got == want:
+        return {"verdict": "correct", "text": f"Yes — {shown} is right."}
+    return {"verdict": "incorrect", "text": f"Not quite: you said {shown}, but the answer is {st['expected_answer']}."}
+
+
+_VERDICT_OPENER = re.compile(r"^(yes|yep|yeah|correct|right|exactly|well done|great|good job|good|perfect|nice|spot on|not quite|close|almost|no|oops|that'?s (right|correct|not))\b", re.I)
+
+
 def lesson_answer_check(pending: str | None, expected: str | None, reply: str, verified: bool = False) -> str | None:
     """NOVA's own check of the student's answer to the pending question (no model call). None when nothing can be checked."""
     if not pending or not expected:
@@ -850,6 +876,9 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     verdict = lesson_answer_check(st.get("pending_question"), st.get("expected_answer"), req.question or "", st.get("key_verified") == "yes")
     if verdict:
         lines.append("ANSWER CHECK: " + verdict)
+    acked = lesson_ack(st, req.question or "", req.exam) if req.lesson and req.lesson.acknowledged else {"verdict": None}
+    if acked["verdict"]:
+        lines.append(f"ALREADY SHOWN TO THE STUDENT: \"{acked['text']}\" — do not say again whether they were right; continue the teaching from there.")
     if req.history:
         lines.append("HISTORY (this lesson, oldest first):")
         for t in req.history[-10:]:
@@ -871,6 +900,12 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
         while len(parts) > 1 and parts[-1].rstrip().endswith("?"):
             parts.pop()
         say = " ".join(parts)
+    if acked["verdict"]:
+        # the exact verdict is already on screen: never a second, possibly different, verdict
+        sents = re.split(r"(?<=[.!?])\s+", say)
+        while sents and _VERDICT_OPENER.search(sents[0]) and len(sents[0]) < 160:
+            sents.pop(0)
+        say = " ".join(sents)
     if not say and not question:
         raise ApiError("INVALID_MODEL_OUTPUT", "NOVA could not prepare that step. Try again.", rid, retryable=True)
     # the diagram is built by NOVA from the same example the words use (checked); free diagrams only for other kinds
@@ -882,9 +917,10 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
         # the words explain the givens but do not state the result: draw the givens only (the picture never says more than the words)
         built, why = lesson_figures.build(obj.get("example"), words, reveal=False)
     kind = str((obj.get("example") or {}).get("kind") or "").lower() if isinstance(obj.get("example"), dict) else ""
-    drawn = lesson_figures.DRAWS.get(kind, set()) if built else set()
-    if why != "other":
-        say = lesson_figures.unsupported_claims(say, drawn) or say  # never point at a visual that is not drawn
+    example = obj.get("example") if isinstance(obj.get("example"), dict) else None
+    reveal = bool(built) and "your turn" not in str(built)  # what the drawing really shows: the result, or the givens only
+    if built and checking and not lesson_scene.question_matches(q_raw, lesson_scene.scene(kind, example, built, reveal)):
+        built, why = None, "rejected"  # the question is about different numbers than the drawing: no mismatched picture
     if built:
         raw = [built]
     elif why == "other":
@@ -896,10 +932,11 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     for a in raw:
         a["anchorRegionId"] = "page"  # lesson diagrams belong to the page, never to the student's lines
     actions = await _verify_written(_validate_actions(raw, req, known, None, None))
-    if not any(getattr(a, "type", None) != "speak" for a in actions):
-        # nothing is drawn this turn: the words describe, they never point at a picture
-        say = _NO_PICTURE.sub(lambda m: "Picture a " if m.group(0)[0].isupper() else "picture a ", say)
-        say = re.sub(r",?\s*\b(?:in|on) (?:the|this) (?:picture|diagram|drawing|figure)\b", "", say, flags=re.I)
+    shown = any(getattr(a, "type", None) != "speak" for a in actions)
+    sc = lesson_scene.scene(kind if built else "other", example, (built if built else {"free": True}) if shown else None, reveal)
+    say, _ = lesson_scene.align(say, sc)  # the words agree with what is really on the page (or describe, when nothing is)
+    if question:
+        question, _ = lesson_scene.align(question, {**sc, "caption": None})  # describe, never caption, inside the question
     explanation = (say + (" " + question if question and question not in say and not say.rstrip().endswith("?") else "")).strip()
     stage = obj.get("stage") if obj.get("stage") in ("probe", "explain", "check", "respond", "recap") else None
     _DETAIL.set(None)
@@ -911,7 +948,7 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     if question:
         state["pending_question"] = question
         # the key comes from the drawn example's numbers when the question asks about it (exact); else the model's, marked
-        key = lesson_figures.answer_key(obj.get("example"), (raw_state.get("asks") or "").strip())
+        key = lesson_figures.answer_key(obj.get("example"), (raw_state.get("asks") or "").strip()) if built and shown else None
         if key:
             state["expected_answer"], state["key_verified"] = key, "yes"
         else:

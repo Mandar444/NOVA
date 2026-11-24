@@ -23,6 +23,7 @@ from ..maths.graph import graph
 from ..maths.solve import run as solve_run
 from ..providers.bharatcode import provider
 from ..schemas.models import (
+    LessonCheckRequest,
     Capabilities, CheckRequest, CheckResponse, PlotPayload, PlotRequest, PlotResponse, RecognizeRequest, RecognizeResponse,
     AutoRequest, AutoResponse, GradeRequest, PracticeRequest, PracticeResponse, GradeResult, PaperAnalyzeRequest, PaperAnalyzeResponse, SolveRequest, SolveResponse,
     TutorRequest, TutorResponse,
@@ -150,6 +151,12 @@ async def tutor(req: TutorRequest, request: Request) -> TutorResponse:
     fp = cache.fingerprint("tutor", req.model_dump(mode="json"))
     rid = str(req.context.requestId)
     return await _until_disconnect(request, cache.run(rid, fp, lambda: services.tutor(req)), rid)
+
+
+@router.post("/lesson/check")
+async def lesson_check(req: LessonCheckRequest) -> dict:
+    """The exact verdict on a lesson answer, before (and independent of) the model's teaching turn. No model call."""
+    return services.lesson_ack(req.state, req.reply, req.exam)
 
 
 @router.post("/check", response_model=CheckResponse)

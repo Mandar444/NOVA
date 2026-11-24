@@ -137,6 +137,13 @@ class LessonContext(Strict):
     id: Annotated[str, Field(max_length=40)]
     topic: Annotated[str, Field(max_length=120)]
     state: dict[str, Annotated[str, Field(max_length=300)]] | None = None  # concept / example / pending_question
+    acknowledged: bool = False  # NOVA already showed the student its exact verdict on their answer (no repeat)
+
+
+class LessonCheckRequest(Strict):
+    state: dict[str, Annotated[str, Field(max_length=300)]] | None = None
+    reply: Annotated[str, Field(max_length=1200)]
+    exam: ExamQuestion | None = None
 
 
 class TutorRequest(Strict):

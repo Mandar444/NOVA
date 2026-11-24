@@ -38,7 +38,7 @@ export interface TutorStatus {
 /** A clarification NOVA is waiting for, with the action to run again once the student has chosen. Keyed by the line it
  *  is about and the content it was asked for: a late reply never replaces another question's card. */
 export interface PendingClarify extends Clarification { intent: Intent; question0: string; sourceHash: string; exam?: AskExtra['exam']; anchorRect?: Rect; workRegionId?: string }
-export interface AskExtra { exam?: NonNullable<TutorPayload['exam']>; anchorRect?: Rect; speak?: boolean; workRegionId?: string; historyKey?: string; budget?: HelpBudget; lesson?: { id: string; topic: string } }
+export interface AskExtra { exam?: NonNullable<TutorPayload['exam']>; anchorRect?: Rect; speak?: boolean; workRegionId?: string; historyKey?: string; budget?: HelpBudget; lesson?: { id: string; topic: string }; acked?: boolean }
 
 interface Options {
   stateRef: RefObject<DocState>
@@ -512,6 +512,7 @@ export function useNova(o: Options) {
     return below[below.length - 1]?.id
   }
 
+  const acksShown = useRef(new Set<string>()) // lesson answers already given NOVA's instant verdict (never twice)
   const ask = useCallback(
     async (intent: Intent, question: string, selectedRegionId: string | null, extra0?: AskExtra) => {
       let extra = extra0
@@ -523,17 +524,40 @@ export function useNova(o: Options) {
       const helpDeadline = budget.deadline
       // ---- live lesson: the lesson's own conversation, one bounded request, diagrams on the page
       if (intent === 'teach' && extra?.lesson) {
-        const pL = page()
         const key = `lesson:${extra.lesson.id}`
+        const lessonState = loadLessonState(extra.lesson.id)
+        // an answer to a question whose key NOVA verified: show NOVA's exact verdict now (no model call), once per question;
+        // the teaching continuation follows from the one model call
+        let acked = false
+        const pending = lessonState?.pending_question
+        const ackId = `${extra.lesson.id}|${pending}`
+        if (pending && lessonState?.key_verified === 'yes' && !acksShown.current.has(ackId)) {
+          const t0 = performance.now()
+          const ac = new AbortController()
+          const timer = setTimeout(() => ac.abort(), 1500)
+          budget.signal.addEventListener('abort', () => ac.abort(), { once: true })
+          const v = await api.lessonCheck({ state: lessonState, reply: question.slice(0, 1200), exam: extra.exam ?? null }, ac.signal).catch(() => null)
+          clearTimeout(timer)
+          // a newer question, a topic switch or a stop since: this verdict belongs to nothing on screen any more
+          if (gen !== tutorGen.current || budget.signal.aborted || loadLessonState(extra.lesson.id)?.pending_question !== pending) return
+          if (v?.verdict && v.text) {
+            acksShown.current.add(ackId)
+            acked = true
+            const p1 = page()
+            opts.current.dispatch({ type: 'addTurns', pageId: p1.id, turns: [{ role: 'student', text: question, at: Date.now(), problemId: key }, { role: 'tutor', text: v.text, at: Date.now(), problemId: key }] })
+            trace(`ack:${ackId}`, 'lesson-ack', { verdict: v.verdict, ms: Math.round(performance.now() - t0) })
+          }
+        }
+        const pL = page()
         const ctxL: RequestContext = { requestId: uuid(), pageId: pL.id, contentRevision: pL.contentRevision, regionId: 'page', sourceHash: `rev${pL.contentRevision}`, selectionRevision: pL.selectionRevision, interpretationRevision: 0 }
         const payloadL: TutorPayload = {
-          context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: { ...extra.lesson, state: loadLessonState(extra.lesson.id) },
+          context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: { ...extra.lesson, state: lessonState, acknowledged: acked },
           problem: null, current: null, plotExpression: null, exam: extra.exam ?? null, regionIds: [], pageLines: [],
           history: pL.history.filter((t) => t.problemId === key).slice(-10).map((t) => ({ role: t.role, text: t.text.slice(0, 600) })),
         }
         if (extra.anchorRect) anchorRects.current.set(ctxL.requestId, extra.anchorRect)
         if (extra.speak) speakReplies.current.add(ctxL.requestId)
-        extras.current.set(ctxL.requestId, { ...extra, historyKey: key })
+        extras.current.set(ctxL.requestId, { ...extra, historyKey: key, acked })
         setStatus({ state: 'working', message: 'NOVA is preparing the next step…' })
         await send(payloadL, gen, {}, key, helpDeadline, budget.signal)
         return
@@ -837,7 +861,7 @@ export function useNova(o: Options) {
     })
     const turns: Turn[] = []
     const now = Date.now()
-    turns.push({ role: 'student', text: payload.question || intentLabel(payload.intent), at: now, problemId })
+    if (!ex?.acked) turns.push({ role: 'student', text: payload.question || intentLabel(payload.intent), at: now, problemId }) // already shown with the instant verdict
     turns.push({ role: 'tutor', text: res.explanation, ...(res.detail ? { detail: res.detail } : {}), at: now, problemId })
     const assisted = payload.intent !== 'check' && payload.intent !== 'plot'
     for (const id of replaced) opts.current.dispatch({ type: 'dismissTutor', pageId: p.id, id })

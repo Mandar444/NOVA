@@ -171,7 +171,7 @@ export interface Clarification {
 export interface TutorPayload {
   context: RequestContext
   intent: 'ask' | 'hint' | 'explain' | 'check' | 'complete' | 'plot' | 'solve' | 'teach'
-  lesson?: { id: string; topic: string; state?: Record<string, string> | null } | null
+  lesson?: { id: string; topic: string; state?: Record<string, string> | null; acknowledged?: boolean } | null
   question: string
   problem?: { regionId: string; text: string; accepted: boolean } | null
   current?: { regionId: string; text: string; accepted: boolean } | null
@@ -188,6 +188,9 @@ export const api = {
   recognize: (body: { context: RequestContext; regionPng: string; regionWidth: number; regionHeight: number }, signal?: AbortSignal, budgetMs?: number) =>
     call<RecognizeResult>('/api/v1/recognize', json(body, budgetMs), signal),
   tutor: (body: TutorPayload, signal?: AbortSignal, budgetMs?: number) => call<TutorResult>('/api/v1/tutor', json(body, budgetMs), signal),
+  /** NOVA's exact verdict on a lesson answer (no model call): only for verified keys and one clear answer. */
+  lessonCheck: (body: { state: Record<string, string> | null; reply: string; exam?: TutorPayload['exam'] }, signal?: AbortSignal) =>
+    call<{ verdict: 'correct' | 'incorrect' | null; text: string | null }>('/api/v1/lesson/check', json(body), signal),
   check: (body: { context: RequestContext; problem: string; current: string; confirmed: boolean }) =>
     call<{ status: CheckResult['status']; message: string; problemSolution?: string; currentSolution?: string; context: RequestContext }>('/api/v1/check', json(body)),
   plot: (body: { context: RequestContext; expression: string }) => call<{ plot: PlotData; context: RequestContext }>('/api/v1/plot', json(body)),

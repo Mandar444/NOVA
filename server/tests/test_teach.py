@@ -13,11 +13,11 @@ from tests.test_teaching import Fake
 client = TestClient(app)
 
 
-def teach(monkeypatch, question, reply, history=(), state=None, topic="differentiation"):
+def teach(monkeypatch, question, reply, history=(), state=None, topic="differentiation", acknowledged=False):
     fake = Fake(json.dumps(reply))
     monkeypatch.setattr(services, "provider", fake)
     b = {"context": {"requestId": str(uuid.uuid4()), "pageId": "p", "contentRevision": 1, "regionId": "page", "sourceHash": "h", "selectionRevision": 0, "interpretationRevision": 0},
-         "intent": "teach", "question": question, "lesson": {"id": "ls1", "topic": topic, "state": state}, "problem": None, "current": None,
+         "intent": "teach", "question": question, "lesson": {"id": "ls1", "topic": topic, "state": state, "acknowledged": acknowledged}, "problem": None, "current": None,
          "history": [{"role": r, "text": t} for r, t in history], "plotExpression": None, "exam": None, "regionIds": [], "pageLines": []}
     return client.post("/api/v1/tutor", json=b).json(), fake
 
