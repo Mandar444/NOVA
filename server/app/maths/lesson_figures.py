@@ -168,6 +168,28 @@ def build(example: object, say: str, reveal: bool = True) -> tuple[dict | None, 
     return act, ("ok" if act else "rejected")
 
 
+_EXPR = re.compile(r"(?<![\d/.])(-?\d+(?:/\d+)?)\s*([÷×*+\u2212-]|\bdivided by\b|\btimes\b|\bplus\b|\bminus\b)\s*(-?\d+(?:/\d+)?)(?![\d/.])", re.I)
+
+
+def arithmetic_key(question: str) -> str | None:
+    """A question that names one calculation ("what is 6 ÷ 2?", "3/6 + 2/6?") has that calculation's exact answer."""
+    found = _EXPR.findall(question or "")
+    if len(found) != 1:
+        return None
+    a, op, b = found[0]
+    x, y = _num(a), _num(b)
+    op = op.lower()
+    if x is None or y is None:
+        return None
+    if op in ("÷", "divided by"):
+        return _fmt(x / y) if y else None
+    if op in ("×", "*", "times"):
+        return _fmt(x * y)
+    if op in ("+", "plus"):
+        return _fmt(x + y)
+    return _fmt(x - y)
+
+
 def result_of(example: object) -> str | None:
     """The quantity the drawn example works out (slope, fraction, sum, total) — exact, from its validated numbers."""
     kind = str(example.get("kind") or "").lower() if isinstance(example, dict) else ""
@@ -186,7 +208,7 @@ def answer_key(example: object, asks: str | None) -> str | None:
     if kind == "fraction" and asks in ("fraction", "shaded"):
         p, k = _num(example.get("parts")), _num(example.get("shaded"))
         return _fmt(k / p) if p and k is not None else None
-    if kind == "fraction_add" and asks in ("sum", "total", "result"):
+    if kind == "fraction_add" and asks in ("sum", "total", "result", "fraction", "shaded"):
         a, b = _num(example.get("a")), _num(example.get("b"))
         return _fmt(a + b) if a is not None and b is not None else None
     if kind == "groups" and asks in ("total", "product"):

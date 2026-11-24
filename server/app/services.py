@@ -948,7 +948,19 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     if question:
         state["pending_question"] = question
         # the key comes from the drawn example's numbers when the question asks about it (exact); else the model's, marked
-        key = lesson_figures.answer_key(obj.get("example"), (raw_state.get("asks") or "").strip()) if built and shown else None
+        # exact keys only: a calculation named in the question, else the drawn example's quantity — and only when the
+        # model's own answer agrees (a disagreement means the question asks for something else: left unverified)
+        key = lesson_figures.arithmetic_key(question)
+        if not key and built and shown:
+            key = lesson_figures.answer_key(obj.get("example"), (raw_state.get("asks") or "").strip())
+            said = state.get("expected_answer")
+            if key and said:
+                from fractions import Fraction
+                try:
+                    if Fraction(said.replace(" ", "").replace("\u2212", "-")) != Fraction(key):
+                        key = None
+                except (ValueError, ZeroDivisionError):
+                    key = None
         if key:
             state["expected_answer"], state["key_verified"] = key, "yes"
         else:

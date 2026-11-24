@@ -80,3 +80,28 @@ def test_the_question_never_gets_the_caption(monkeypatch):
     j, _ = teach(monkeypatch, "ask me", {"say": "A line drops 2 while going 2 across. Downhill means the rise is negative.", "question": "What is its slope?",
                                          "example": {"kind": "slope", "rise": -2, "run": 2}, "state": {"asks": "slope"}})
     assert j["lesson"]["question"] == "What is its slope?" and j["lesson"]["state"]["key_verified"] == "yes"
+
+
+def test_a_named_calculation_sets_the_key_not_the_drawing(monkeypatch):
+    j, _ = teach(monkeypatch, "ask me", {"say": "This downhill line falls 6 while going 2 across.", "question": "What is 6 ÷ 2?",
+                                         "example": {"kind": "slope", "rise": -6, "run": 2}, "state": {"asks": "slope", "expected_answer": "-3"}})
+    st = j["lesson"]["state"]
+    assert st["expected_answer"] == "3" and st["key_verified"] == "yes"
+
+
+def test_a_drawn_key_that_disagrees_with_the_model_stays_unverified(monkeypatch):
+    j, _ = teach(monkeypatch, "ask me", {"say": "This line falls 6 while going 2 across.", "question": "How far does it fall for each step across?",
+                                         "example": {"kind": "slope", "rise": -6, "run": 2}, "state": {"asks": "slope", "expected_answer": "3"}})
+    assert j["lesson"]["state"]["key_verified"] == "no"
+
+
+def test_the_bars_total_is_a_verified_key(monkeypatch):
+    j, _ = teach(monkeypatch, "ask me", {"say": "Both bars are cut into 6 equal parts: 1/2 is 3/6 and 1/3 is 2/6.", "question": "How many shaded parts are there out of 6, as a fraction?",
+                                         "example": {"kind": "fraction_add", "a": "1/2", "b": "1/3"}, "state": {"asks": "fraction", "expected_answer": "5/6"}}, topic="fractions")
+    st = j["lesson"]["state"]
+    assert st["expected_answer"] == "5/6" and st["key_verified"] == "yes"
+
+
+def test_quarters_caption_names_only_what_changed():
+    sc = _scene("fraction_add", {"a": "1/2", "b": "1/4"}, say="3/4")
+    assert sc["caption"].startswith("On the page, the halves have been changed into quarters:")

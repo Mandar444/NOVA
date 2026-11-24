@@ -82,11 +82,12 @@ def scene(kind: str, example: dict | None, action: dict | None, reveal: bool) ->
             d = lcm(a.denominator, b.denominator)
             ka, kb = int(a * d), int(b * d)
             sc["parts"] = {d}
-            changed = f"the {_name(a.denominator)} and {_name(b.denominator)} have been changed into {_name(d)}" if a.denominator != b.denominator else f"both are in {_name(d)}"
+            old = [_name(x) for x in dict.fromkeys((a.denominator, b.denominator)) if x != d]
+            changed = f"the {' and '.join(old)} have been changed into {_name(d)}" if old else f"both are in {_name(d)}"
             sc["caption"] = (f"On the page, {changed}: each bar is cut into {d} equal parts, so {_fmt(a)} = {ka}/{d} and {_fmt(b)} = {kb}/{d}."
                              + (f" Together that is {ka + kb}/{d}." if reveal else ""))
             # the words must say that both bars are in the common parts (not halves and thirds)
-            sc["facts"] = [rf"{_name(d)}|\b{d}\s+(?:equal\s+)?(?:parts|pieces)|/{d}\b", rf"{ka}/{d}", rf"{kb}/{d}"]
+            sc["facts"] = [rf"{_name(d)}|\b{d}\s+(?:equal\s+)?(?:parts|pieces)|/{d}\b"]
     elif kind == "groups":
         g, e = _f(ex.get("groups")), _f(ex.get("each"))
         if g and e:

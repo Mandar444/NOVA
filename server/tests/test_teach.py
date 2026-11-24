@@ -113,7 +113,7 @@ def test_a_check_shows_the_givens_but_never_the_answer(monkeypatch):
     assert j["actions"][0]["title"] == "slope = rise ÷ run = your turn" and not any("= 2" in x for x in labels)  # givens only
     assert "slope is 2" not in j["explanation"] and j["explanation"].endswith("?")
     st = j["lesson"]["state"]
-    assert st["expected_answer"] == "2" and st["key_verified"] == "yes"  # key from the drawn example, not the model's "5"
+    assert st["key_verified"] == "no"  # the drawing says 2, the model said 5: sources disagree, so no confident verdict
 
 
 def test_answer_reading_is_strict():
