@@ -399,16 +399,28 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   /** From the Ask panel: the conversation continues; it is about askAbout (or the whole page). */
   const askFromPanel = (intent: Intent, question: string, o?: { voice?: boolean }) => {
     // asked by voice → NOVA answers out loud too (typed questions stay silent unless "always speak" is on)
+    const lessonAnchor = () => ({ x: (-view.tx + 60) / view.scale, y: (-view.ty + 130) / view.scale, w: 10, h: 10 })
+    // an explicit "teach me X" wins over an old line attachment: it is a new lesson, not a question about that line —
+    // no reading of the line, no recovery card; the student's ink stays as it is
+    const newTopic = intent === 'ask' ? lessonTopic(question) : null
+    if (newTopic) {
+      const t = activeTestFor(state, pageId)
+      if (t && t.status !== 'finished') { toast('Lessons are off while this test is open. Finish the test first.'); return }
+      nova.cancel() // the old request (a read in progress, an old lesson's answer) is dropped
+      nova.dropClarify()
+      setTypeFor(null)
+      setAskAbout(null)
+      const cur = { id: shortId('ls'), topic: newTopic, startedAt: Date.now() }
+      setLesson(cur)
+      return void nova.ask('teach', question, null, { lesson: { id: cur.id, topic: cur.topic }, anchorRect: lessonAnchor(), ...(o?.voice ? { speak: true } : {}) })
+    }
     const about = askAbout && page.regions.some((r) => r.id === askAbout) ? askAbout : null
-    // live lesson: "teach me X" starts one; what is said while it runs continues it; "end the lesson" ends it
+    // a running lesson: what is said continues it; "end the lesson" ends it (questions about a selected line stay on it)
     if (!about && intent === 'ask') {
       if (lesson && endsLesson(question)) { nova.cancel(); setLesson(null); toast('Lesson ended.'); return }
-      const topic = lessonTopic(question)
-      const cur = topic ? { id: shortId('ls'), topic, startedAt: Date.now() } : lesson
-      if (topic) { nova.cancel(); setLesson(cur) } // a new topic: the old lesson's pending answers are dropped
+      const cur = lesson
       if (cur) {
-        const anchor = { x: (-view.tx + 60) / view.scale, y: (-view.ty + 130) / view.scale, w: 10, h: 10 }
-        return void nova.ask('teach', question, null, { lesson: { id: cur.id, topic: cur.topic }, anchorRect: anchor, ...(o?.voice ? { speak: true } : {}) })
+        return void nova.ask('teach', question, null, { lesson: { id: cur.id, topic: cur.topic }, anchorRect: lessonAnchor(), ...(o?.voice ? { speak: true } : {}) })
       }
     }
     const qc = about ? questionOf(about) : null

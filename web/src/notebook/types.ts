@@ -90,6 +90,7 @@ export type TutorAction =
       segments: [string, string][]
       dashed?: [string, string][]
       arrows?: [string, string][] // direction, motion, tree branches
+      hideNames?: boolean // labelled lesson diagrams: no construction letters
       circles?: { center: string; radius: number; label?: string }[]
       sideLabels?: { between: [string, string]; text: string }[]
       angleLabels?: { at: string; text: string }[]

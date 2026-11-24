@@ -27,3 +27,16 @@ describe('voice choice', () => {
     expect(pickVoice([], 'en-IN')).toBeUndefined()
   })
 })
+
+import { RATE_DEFAULT, speechChunks, voiceRate } from './speech'
+describe('spoken chunks and speed', () => {
+  it('splits at sentence ends, never inside a decimal', () => {
+    expect(speechChunks('A half is 0.5. Then 2.75 is bigger! Right?')).toEqual(['A half is 0.5.', 'Then 2.75 is bigger!', 'Right?'])
+  })
+  it('starts at 0.85× and keeps a saved speed in range', () => {
+    localStorage.removeItem('nova.voiceRate')
+    expect(voiceRate()).toBe(RATE_DEFAULT)
+    localStorage.setItem('nova.voiceRate', '0.75'); expect(voiceRate()).toBe(0.75)
+    localStorage.setItem('nova.voiceRate', '3'); expect(voiceRate()).toBe(RATE_DEFAULT)
+  })
+})

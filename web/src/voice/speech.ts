@@ -35,6 +35,33 @@ export function setVoiceReplies(on: boolean) {
   set({})
 }
 
+// ---------------------------------------------------------------- the student's voice and speed (saved)
+export const RATE_MIN = 0.7, RATE_MAX = 1.1, RATE_DEFAULT = 0.85
+export function voiceRate(): number {
+  try { const r = Number(localStorage.getItem('nova.voiceRate')); return r >= RATE_MIN && r <= RATE_MAX ? r : RATE_DEFAULT } catch { return RATE_DEFAULT }
+}
+export function setVoiceRate(r: number) {
+  try { localStorage.setItem('nova.voiceRate', String(Math.min(RATE_MAX, Math.max(RATE_MIN, r)))) } catch { /* private mode */ }
+  set({})
+}
+export function chosenVoiceURI(): string | null {
+  try { return localStorage.getItem('nova.voiceURI') } catch { return null }
+}
+export function setChosenVoice(uri: string | null) {
+  try { if (uri) localStorage.setItem('nova.voiceURI', uri); else localStorage.removeItem('nova.voiceURI') } catch { /* private mode */ }
+  set({})
+}
+/** The voice that will actually be used: the student's choice if this device has it, else the best for the language. */
+export function activeVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | undefined {
+  const uri = chosenVoiceURI()
+  return (uri && voices.find((v) => v.voiceURI === uri)) || pickVoice(voices, replyLang())
+}
+
+/** Sentences for speaking: split after . ! ? followed by a space — never inside a decimal like 0.5 or 2.75. */
+export function speechChunks(text: string): string[] {
+  return text.split(/(?<=[.!?])\s+(?=\S)/).map((x) => x.trim()).filter(Boolean)
+}
+
 // ---------------------------------------------------------------- voices
 let voicesP: Promise<SpeechSynthesisVoice[]> | null = null
 /** Voices load asynchronously in Chromium (Brave/Chrome/Edge): wait for voiceschanged, briefly. */
@@ -108,6 +135,7 @@ export function mathToSpeech(input: string): string {
 // ---------------------------------------------------------------- speaking
 let queue: SpeechSynthesisUtterance[] = []
 let watchdog: ReturnType<typeof setTimeout> | undefined
+let pauseTimer: ReturnType<typeof setTimeout> | undefined
 
 /** Speak `text` (the reply's key lets the UI show Stop/Replay on the right bubble). Returns false when it can't start now
  *  (microphone open, no speech support); the UI then offers Play. Long text is spoken sentence by sentence
@@ -120,25 +148,34 @@ export async function speak(text: string, key: string, onEnd?: () => void): Prom
   const voices = await loadVoices()
   if (state.key !== key) return false // a newer reply (or Stop) took over while voices loaded
   const lang = replyLang()
-  const voice = pickVoice(voices, lang)
+  const voice = activeVoice(voices)
+  const rate = voiceRate()
   const spoken = mathToSpeech(text)
-  const parts = spoken.match(/[^.!?]+[.!?]*/g)?.map((x) => x.trim()).filter(Boolean) ?? [spoken]
+  const parts = speechChunks(spoken)
+  if (!parts.length) parts.push(spoken)
   let started = false
+  // one sentence at a time with a short natural pause between them; the state stays "speaking" through the pauses,
+  // so the microphone (Live lesson) never opens mid-reply
+  const next = (i: number) => {
+    if (state.key !== key || !queue[i]) return
+    window.speechSynthesis.speak(queue[i])
+  }
   queue = parts.map((p, i) => {
     const u = new SpeechSynthesisUtterance(p)
     u.lang = voice?.lang ?? lang
     if (voice) u.voice = voice
-    u.rate = 1
+    u.rate = rate
     u.onstart = () => {
       started = true
       clearTimeout(watchdog)
       if (state.key === key) set({ status: 'speaking', message: null })
     }
     u.onend = () => {
-      if (i === parts.length - 1 && state.key === key) {
+      if (state.key !== key) return
+      if (i === parts.length - 1) {
         set({ key: null, status: 'idle', message: null })
         onEnd?.()
-      }
+      } else pauseTimer = setTimeout(() => next(i + 1), 320)
     }
     u.onerror = (e) => {
       clearTimeout(watchdog)
@@ -150,7 +187,7 @@ export async function speak(text: string, key: string, onEnd?: () => void): Prom
     }
     return u
   })
-  queue.forEach((u) => window.speechSynthesis.speak(u))
+  next(0)
   // no start within a moment: the browser is holding audio until the user taps (autoplay rules)
   watchdog = setTimeout(() => {
     if (!started && state.key === key && state.status === 'loading') {
@@ -163,6 +200,7 @@ export async function speak(text: string, key: string, onEnd?: () => void): Prom
 
 export function stopSpeaking() {
   clearTimeout(watchdog)
+  clearTimeout(pauseTimer)
   queue = []
   if (speechOutputSupported()) window.speechSynthesis.cancel()
   if (state.status !== 'idle' || state.key) set({ key: null, status: 'idle', message: null })

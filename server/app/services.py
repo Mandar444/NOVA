@@ -19,6 +19,7 @@ from .maths.arith import check_arith, looks_arithmetic
 from .maths.hints import arith_hint
 from .maths.notation import differential_equation, notation_issue
 from .maths.worked import worked_solution
+from .maths import lesson_figures
 from .maths.graph import graph
 from .maths.linear import MathError, check_step, fmt, is_isolated, parse_equation, solution_set
 from .maths.solve import SolveError, run as solve_run, tokenize as solve_tokenize, verify_content
@@ -780,6 +781,8 @@ def _clean_figure(item: dict) -> dict | None:
     return {
         "title": clean_text(item.get("title"), 60), "points": points, "segments": segments, "dashed": dashed, "arrows": arrows, "circles": circles,
         "sideLabels": side_labels, "angleLabels": angle_labels, "rightAngles": right, "notes": notes,
+        # labelled diagrams (lessons) show what the labels say, not construction letters
+        "hideNames": bool(item.get("hideNames")) or (bool(side_labels) and all(len(n) == 1 for n in points) and item.get("lesson") is True),
     }
 
 
@@ -789,6 +792,9 @@ _TEACH_KINDS = {"draw_figure", "plot_function", "draw_groups", "write_lines", "w
 async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorResponse:
     topic = (req.lesson.topic if req.lesson else "") or (req.question or "")[:120]
     lines = [f"LESSON TOPIC: {topic}"]
+    st = (req.lesson.state if req.lesson else None) or {}
+    if st:
+        lines.append("LESSON STATE: " + "; ".join(f"{k}: {v}" for k, v in st.items() if v))
     if req.history:
         lines.append("HISTORY (this lesson, oldest first):")
         for t in req.history[-10:]:
@@ -801,11 +807,20 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
         obj = parse_json_object(reply.text)
     except Exception:
         raise ApiError("INVALID_MODEL_OUTPUT", "NOVA lost its train of thought. Say that again?", rid, retryable=True)
-    say = clean_text(obj.get("say"), 420)
+    say = clean_text(obj.get("say"), 600)
     question = clean_text(obj.get("question"), 200)
     if not say and not question:
         raise ApiError("INVALID_MODEL_OUTPUT", "NOVA could not prepare that step. Try again.", rid, retryable=True)
-    raw = [a for a in (obj.get("actions") or []) if isinstance(a, dict) and a.get("type") in _TEACH_KINDS][:2]
+    # the diagram is built by NOVA from the same example the words use (checked); free diagrams only for other kinds
+    built, why = lesson_figures.build(obj.get("example"), say)
+    if built:
+        raw = [built]
+    elif why == "other":
+        raw = [a for a in (obj.get("actions") or []) if isinstance(a, dict) and a.get("type") in _TEACH_KINDS][:1]
+        for a in raw:
+            a["lesson"] = True
+    else:
+        raw = []  # no example, or one that did not match its own words: no misleading diagram
     for a in raw:
         a["anchorRegionId"] = "page"  # lesson diagrams belong to the page, never to the student's lines
     actions = await _verify_written(_validate_actions(raw, req, known, None, None))
@@ -814,7 +829,11 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     _DETAIL.set(None)
     _NOTE.set(None)
     res = done(explanation, actions, verified="model", model=settings.model)
-    res.lesson = {"topic": clean_text(obj.get("topic"), 120) or topic, "stage": stage, "question": question}
+    raw_state = obj.get("state") if isinstance(obj.get("state"), dict) else {}
+    state = {k: clean_text(raw_state.get(k), 300) for k in ("concept", "example", "pending_question") if raw_state.get(k)}
+    if question:
+        state["pending_question"] = question
+    res.lesson = {"topic": clean_text(obj.get("topic"), 120) or topic, "stage": stage, "question": question, "state": state, "diagram": why}
     return res
 
 

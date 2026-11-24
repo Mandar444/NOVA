@@ -18,3 +18,12 @@ describe('lesson routing', () => {
     expect(endsLesson('the end of the curve')).toBe(false)
   })
 })
+
+import { quietNeeded } from '../ui/AskPopover'
+describe('turn ending', () => {
+  it('waits longer when the sentence sounds unfinished', () => {
+    expect(quietNeeded('I think it is the')).toBeGreaterThan(quietNeeded('I think it is the speed'))
+    expect(quietNeeded('because')).toBe(3600)
+    expect(quietNeeded('is the answer eight thirds?')).toBe(1800)
+  })
+})

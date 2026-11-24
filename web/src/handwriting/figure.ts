@@ -148,8 +148,8 @@ export function composeFigure(fig: Figure, style: HandStyle, lib?: GlyphLibrary)
   }
   const gap = style.height * 0.72
 
-  // ---- corner letters: pushed outwards, away from the shape
-  for (const n of names) {
+  // ---- corner letters: pushed outwards, away from the shape (not for labelled lesson diagrams)
+  for (const n of fig.hideNames ? [] : names) {
     const p = P(n)!
     const dirs = neighbours.get(n) ?? []
     // away from the lines that meet here; a lone point (a circle's centre) gets its letter below-left

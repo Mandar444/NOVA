@@ -155,7 +155,7 @@ export interface TutorResult {
   model?: string | null
   latencyMs: number
   clarify?: Clarification | null
-  lesson?: { topic: string; stage: string | null; question: string } | null
+  lesson?: { topic: string; stage: string | null; question: string; state?: Record<string, string>; diagram?: string } | null
 }
 
 /** Notation NOVA must settle with the student before computing (missing dx, scope of a square, what dy/dx means). */
@@ -171,7 +171,7 @@ export interface Clarification {
 export interface TutorPayload {
   context: RequestContext
   intent: 'ask' | 'hint' | 'explain' | 'check' | 'complete' | 'plot' | 'solve' | 'teach'
-  lesson?: { id: string; topic: string } | null
+  lesson?: { id: string; topic: string; state?: Record<string, string> | null } | null
   question: string
   problem?: { regionId: string; text: string; accepted: boolean } | null
   current?: { regionId: string; text: string; accepted: boolean } | null

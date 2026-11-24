@@ -113,6 +113,14 @@ function isWorkingStep(page: Page, problemId: string, line: { bounds: Rect }, te
   return true
 }
 
+/** What a lesson is on now (concept, example, pending question): kept between turns and across reloads. */
+function loadLessonState(id: string): Record<string, string> | null {
+  try { return JSON.parse(localStorage.getItem(`nova.lessonState.${id}`) || 'null') } catch { return null }
+}
+function saveLessonState(id: string, s: Record<string, string>) {
+  try { localStorage.setItem(`nova.lessonState.${id}`, JSON.stringify(s)) } catch { /* private mode */ }
+}
+
 /** A follow-up to the previous teaching turn rather than a new question. */
 export const FOLLOW_UP = /\b(still (don['’]?t|do not|can['’]?t) (get|understand|see)|(don['’]?t|do not) (get|understand)|explain (it |that |this )?(again|differently|another way|more simply)|another way|differently|simpler|what do you mean|i['’]?m (lost|confused)|confused|why\??$|^why\b|one more time|go slower)/i
 
@@ -519,7 +527,7 @@ export function useNova(o: Options) {
         const key = `lesson:${extra.lesson.id}`
         const ctxL: RequestContext = { requestId: uuid(), pageId: pL.id, contentRevision: pL.contentRevision, regionId: 'page', sourceHash: `rev${pL.contentRevision}`, selectionRevision: pL.selectionRevision, interpretationRevision: 0 }
         const payloadL: TutorPayload = {
-          context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: extra.lesson,
+          context: ctxL, intent: 'teach', question: question.slice(0, 1200), lesson: { ...extra.lesson, state: loadLessonState(extra.lesson.id) },
           problem: null, current: null, plotExpression: null, exam: null, regionIds: [], pageLines: [],
           history: pL.history.filter((t) => t.problemId === key).slice(-10).map((t) => ({ role: t.role, text: t.text.slice(0, 600) })),
         }
@@ -730,6 +738,7 @@ export function useNova(o: Options) {
     const ex = extras.current.get(ctx.requestId)
     extras.current.delete(ctx.requestId)
     const lessonId = payload.intent === 'teach' ? payload.lesson?.id : undefined
+    if (lessonId && res.lesson?.state) saveLessonState(lessonId, res.lesson.state) // concept / example / pending question
     if (res.clarify && !res.actions.length) {
       const target = p.regions.find((r) => r.id === res.clarify!.regionId)
       if (!target) return

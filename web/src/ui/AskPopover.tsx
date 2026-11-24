@@ -9,6 +9,7 @@ import { setVoiceReplies, speak, stopSpeaking, useSpeakState, voiceRepliesOn } f
 import { Icon } from './icons'
 import { plainMessage } from './StatusPill'
 import { VoiceControls } from './VoiceControls'
+import { VoiceSettings } from './VoiceSettings'
 
 interface Props {
   docked: boolean // false = phone bottom sheet
@@ -25,6 +26,13 @@ interface Props {
   onEndLesson?: () => void
   onStop?: () => void // stop the answer NOVA is working on
   onShow?: (regionId: string) => void // bring the line a reply is about into view
+}
+
+/** How long a pause ends a spoken turn: a sentence that sounds unfinished ("…because", "…so the", "um") gets more time. */
+export function quietNeeded(words: string): number {
+  const last = words.toLowerCase().replace(/[.,!?]+$/, '').split(/\s+/).pop() ?? ''
+  const unfinished = /^(and|or|but|so|because|then|the|a|an|of|to|is|are|was|if|when|than|plus|minus|times|over|equals|um+|uh+|er+|like|i|it's|its|my|that|which|with)$/.test(last)
+  return unfinished ? 3600 : 1800
 }
 
 // the three kinds of help, always separate (plus a check of the line)
@@ -117,6 +125,7 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
 
   // ---- Live lesson (opt-in): listen → one completed utterance → NOVA thinks → speaks → listen again
   const [live, setLive] = useState(false)
+  const [voiceOpen, setVoiceOpen] = useState(false)
   const lastSound = useRef(Date.now())
   useEffect(() => { if (voice.level > 0.08 || voice.interim) lastSound.current = Date.now() }, [voice.level, voice.interim, voice.draft])
   useEffect(() => { if (!lesson) setLive(false) }, [lesson])
@@ -131,7 +140,8 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
     if (!live || voice.status !== 'listening') return
     const t = setInterval(() => {
       const st = session.get()
-      if ((st.draft + ' ' + st.interim).trim() && Date.now() - lastSound.current > 1800) void doneAndAsk()
+      const words = (st.draft + ' ' + st.interim).trim()
+      if (words && Date.now() - lastSound.current > quietNeeded(words)) void doneAndAsk()
     }, 250)
     return () => clearInterval(t)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -173,8 +183,10 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
           </span>
         </span>
         <button className={`ask-close voice-toggle ${repliesOn ? 'on' : ''}`} aria-pressed={repliesOn} data-testid="voice-replies" aria-label={repliesOn ? 'Spoken replies on (tap to mute)' : 'Spoken replies muted (tap to turn on)'} title={repliesOn ? 'NOVA reads replies aloud when you ask by voice' : 'Spoken replies are muted'} onClick={() => setVoiceReplies(!repliesOn)}>{repliesOn ? '🔊' : '🔇'}</button>
+        <button className="ask-close" data-testid="voice-settings-open" aria-label="NOVA's voice and speed" title="NOVA's voice and speed" onClick={() => setVoiceOpen((v) => !v)}>⚙</button>
         <button className="ask-close" aria-label="Close Ask NOVA" onClick={onClose}><Icon.close /></button>
       </header>
+      {voiceOpen && <VoiceSettings onClose={() => setVoiceOpen(false)} />}
       {lesson && (
         <div className="lesson-bar" data-testid="lesson-bar">
           <span className="lesson-topic">Lesson: <b>{lesson}</b></span>

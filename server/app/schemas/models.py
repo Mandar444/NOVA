@@ -136,6 +136,7 @@ class ExamQuestion(Strict):
 class LessonContext(Strict):
     id: Annotated[str, Field(max_length=40)]
     topic: Annotated[str, Field(max_length=120)]
+    state: dict[str, Annotated[str, Field(max_length=300)]] | None = None  # concept / example / pending_question
 
 
 class TutorRequest(Strict):
@@ -260,6 +261,7 @@ class FigureAction(BaseModel):
     angleLabels: Annotated[list[FigureAngle], Field(max_length=10)] = []
     rightAngles: Annotated[list[Annotated[str, Field(max_length=4)]], Field(max_length=8)] = []
     notes: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=5)] = []
+    hideNames: bool = False  # construction points: draw the lines and labels, not the letters
 
 
 Action = Annotated[

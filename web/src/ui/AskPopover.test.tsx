@@ -199,3 +199,22 @@ describe('Live lesson loop (real panel, fake engines)', () => {
     expect(onSend).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('Live lesson turn ending (real panel, fake engines)', () => {
+  it('an unfinished sentence + a natural pause is NOT cut off; a finished one is sent after ~1.8 s', async () => {
+    const { onSend } = await setup({ lesson: 'differentiation', onEndLesson: () => {} })
+    await click('live-start')
+    await flush(50)
+    h.engines[0].ev.onSegment(new Blob(['a']))
+    await flush(10)
+    await act(async () => h.pending[0].resolve({ transcript: 'I think it is the' }))
+    await flush(2500) // a thinking pause longer than 1.8 s
+    expect(onSend).not.toHaveBeenCalled() // "…the" sounds unfinished: still listening
+    h.engines[0].ev.onSegment(new Blob(['b']))
+    await flush(10)
+    await act(async () => h.pending[1].resolve({ transcript: 'speed of the car' }))
+    await flush(4000)
+    expect(onSend).toHaveBeenCalledTimes(1) // one turn: the whole sentence
+    expect(onSend).toHaveBeenCalledWith('ask', 'I think it is the speed of the car', { voice: true })
+  })
+})
