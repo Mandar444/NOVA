@@ -721,7 +721,7 @@ def _clean_figure(item: dict) -> dict | None:
     points: dict[str, list[float]] = {}
     raw_points = item.get("points")
     if isinstance(raw_points, dict):
-        for name, xy in list(raw_points.items())[:16]:
+        for name, xy in list(raw_points.items())[:48]:
             n = _point_name(name)
             try:
                 x, y = float(xy[0]), float(xy[1])
@@ -744,9 +744,9 @@ def _clean_figure(item: dict) -> dict | None:
                 out.append([a, b])
         return out[:limit]
 
-    segments = pairs("segments", 32)
+    segments = pairs("segments", 40)
     arrows = pairs("arrows", 16)
-    dashed = [p for p in pairs("dashed", 12) if p not in segments and p[::-1] not in segments]
+    dashed = [p for p in pairs("dashed", 24) if p not in segments and p[::-1] not in segments]
     circles = []
     for c in (item.get("circles") or [])[:4]:
         if not isinstance(c, dict):
@@ -786,6 +786,31 @@ def _clean_figure(item: dict) -> dict | None:
     }
 
 
+_ANSWER_NUM = re.compile(r"-?\d+(?:\.\d+)?(?:\s*/\s*\d+)?")
+_GIVE_UP = re.compile(r"\b(no idea|don'?t know|do not know|not sure|don'?t (understand|get it)|do not (understand|get it)|confused|lost|"
+                      r"(explain|say) (it |that |this )?(again|more simply|simpler|differently|slowly)|simpler|more simply|too hard|before asking)\b", re.I)
+
+
+def lesson_answer_check(pending: str | None, expected: str | None, reply: str) -> str | None:
+    """NOVA's own exact check of a short answer to the pending question (no model call). None when there is nothing to check."""
+    if not pending or not expected:
+        return None
+    if _GIVE_UP.search(reply):
+        return f"the student did not answer \"{pending}\" — they said they do not understand. Teach the idea again more simply; do not quiz."
+    m = _ANSWER_NUM.findall(reply.replace("÷", "/"))
+    if not m:
+        return None
+    from fractions import Fraction
+    try:
+        want = Fraction(expected.replace(" ", ""))
+        got = Fraction(m[-1].replace(" ", ""))
+    except (ValueError, ZeroDivisionError):
+        return None
+    if got == want:
+        return f"CORRECT — the student answered {m[-1]} to \"{pending}\" (expected {expected})."
+    return f"INCORRECT — the student answered {m[-1]} to \"{pending}\"; the right answer is {expected}."
+
+
 _TEACH_KINDS = {"draw_figure", "plot_function", "draw_groups", "write_lines", "write_table"}
 
 
@@ -795,6 +820,9 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     st = (req.lesson.state if req.lesson else None) or {}
     if st:
         lines.append("LESSON STATE: " + "; ".join(f"{k}: {v}" for k, v in st.items() if v))
+    verdict = lesson_answer_check(st.get("pending_question"), st.get("expected_answer"), req.question or "")
+    if verdict:
+        lines.append("ANSWER CHECK: " + verdict)
     if req.history:
         lines.append("HISTORY (this lesson, oldest first):")
         for t in req.history[-10:]:
@@ -809,10 +837,21 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
         raise ApiError("INVALID_MODEL_OUTPUT", "NOVA lost its train of thought. Say that again?", rid, retryable=True)
     say = clean_text(obj.get("say"), 600)
     question = clean_text(obj.get("question"), 200)
+    if _GIVE_UP.search(req.question or ""):
+        # confused / asked for a simpler explanation: this turn TEACHES — no quiz, nothing left pending
+        question = ""
+        parts = re.split(r"(?<=[.!?])\s+", say)
+        while len(parts) > 1 and parts[-1].rstrip().endswith("?"):
+            parts.pop()
+        say = " ".join(parts)
     if not say and not question:
         raise ApiError("INVALID_MODEL_OUTPUT", "NOVA could not prepare that step. Try again.", rid, retryable=True)
     # the diagram is built by NOVA from the same example the words use (checked); free diagrams only for other kinds
     built, why = lesson_figures.build(obj.get("example"), say)
+    kind = str((obj.get("example") or {}).get("kind") or "").lower() if isinstance(obj.get("example"), dict) else ""
+    drawn = lesson_figures.DRAWS.get(kind, set()) if built else set()
+    if why != "other":
+        say = lesson_figures.unsupported_claims(say, drawn) or say  # never point at a visual that is not drawn
     if built:
         raw = [built]
     elif why == "other":
@@ -830,9 +869,12 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
     _NOTE.set(None)
     res = done(explanation, actions, verified="model", model=settings.model)
     raw_state = obj.get("state") if isinstance(obj.get("state"), dict) else {}
-    state = {k: clean_text(raw_state.get(k), 300) for k in ("concept", "example", "pending_question") if raw_state.get(k)}
+    state = {k: clean_text(raw_state.get(k), 300) for k in ("concept", "example", "pending_question", "expected_answer") if raw_state.get(k)}
     if question:
         state["pending_question"] = question
+    else:
+        state.pop("pending_question", None)
+        state.pop("expected_answer", None)  # nothing is waiting for an answer: an old question is never re-checked
     res.lesson = {"topic": clean_text(obj.get("topic"), 120) or topic, "stage": stage, "question": question, "state": state, "diagram": why}
     return res
 

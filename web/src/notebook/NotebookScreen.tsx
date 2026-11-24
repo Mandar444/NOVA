@@ -192,7 +192,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     const x1 = Math.max(...objs.map((t) => t.layout.x + t.layout.w)), y1 = Math.max(...objs.map((t) => t.layout.y + t.layout.h))
     // the part of the workspace nothing covers (the Ask panel sits on the right, or over the bottom on a phone)
     const visW = size.w - ((ask || dictate) && !phone ? 432 : 0)
-    const visH = ask && phone ? size.h * 0.38 : size.h
+    const visH = (ask && phone ? size.h * 0.38 : size.h) - (phone ? 80 : 110) // never behind the bottom toolbar
     setView((v) => {
       const pad = 24
       let { tx, ty } = v

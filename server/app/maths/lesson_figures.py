@@ -104,7 +104,56 @@ def _tree(ex: dict, say: str):
             "sideLabels": [{"between": ["Go", nm], "text": _fmt(p)} for nm, p in zip(names, probs)]}
 
 
-BUILDERS = {"slope": _slope, "fraction": _fraction, "groups": _groups, "area": _area, "tree": _tree}
+def _bar(prefix: str, parts: int, shaded: int, y: float, pts: dict, segs: list, hatch: list):
+    for i in range(parts + 1):
+        pts[f"{prefix}{i}"] = [i, y]
+        pts[f"{prefix}{i}t"] = [i, y + 1]
+    segs += [[f"{prefix}0", f"{prefix}{parts}"], [f"{prefix}0t", f"{prefix}{parts}t"]] + [[f"{prefix}{i}", f"{prefix}{i}t"] for i in range(parts + 1)]
+    hatch += [[f"{prefix}{i}", f"{prefix}{i + 1}t"] for i in range(shaded)]
+
+
+def _fraction_add(ex: dict, say: str):
+    a, b = _num(ex.get("a")), _num(ex.get("b"))
+    if a is None or b is None or not 0 < a <= 1 or not 0 < b <= 1 or a + b > 2:
+        return None
+    total = a + b
+    from math import lcm
+    d = lcm(a.denominator, b.denominator)
+    if d > 12 or _fmt(total) not in say:
+        return None  # the words must state the result the picture shows
+    ka, kb = int(a * d), int(b * d)
+    pts, segs, hatch = {}, [], []
+    _bar("A", d, ka, 4.4, pts, segs, hatch)
+    _bar("B", d, kb, 2.2, pts, segs, hatch)
+    _bar("S", d, min(d, ka + kb), 0, pts, segs, hatch)
+    return {"type": "draw_figure", "anchorRegionId": "page", "title": f"{_fmt(a)} + {_fmt(b)} = {ka}/{d} + {kb}/{d} = {_fmt(total)}",
+            "points": pts, "segments": segs, "dashed": hatch,
+            "sideLabels": [{"between": ["A0t", f"A{d}t"], "text": f"{_fmt(a)} = {ka}/{d}"},
+                           {"between": ["B0t", f"B{d}t"], "text": f"{_fmt(b)} = {kb}/{d}"},
+                           {"between": ["S0", f"S{d}"], "text": f"together {ka + kb}/{d}" + (f" = {_fmt(total)}" if _fmt(total) != f"{ka + kb}/{d}" else "")}],
+            "hideNames": True}
+
+
+# what each kind really draws (so the words can only point at things that exist)
+DRAWS = {"slope": {"line", "dashed"}, "fraction": {"dashed", "bar"}, "fraction_add": {"dashed", "bar"}, "groups": {"group"},
+         "area": {"curve", "shading", "graph"}, "tree": {"arrow"}}
+
+
+def unsupported_claims(say: str, drawn: set[str]) -> str:
+    """Drop sentences that point at a visual the diagram does not contain (e.g. "the dashed tangent" with no tangent)."""
+    import re as _re
+    words = {"curve": "curve", "tangent": "tangent", "dashed": "dashed", "dotted": "dashed", "shaded": "shading", "shading": "shading", "arrow": "arrow"}
+    out = []
+    for sent in _re.split(r"(?<=[.!?])\s+", say.strip()):
+        points_at = _re.search(r"\b(see|look|shown|show|drawn|draw|diagram|picture|figure|here|this)\b", sent, _re.I)
+        missing = [k for k, need in words.items() if _re.search(r"\b" + k, sent, _re.I) and need not in drawn]
+        if points_at and missing:
+            continue
+        out.append(sent)
+    return " ".join(out).strip()
+
+
+BUILDERS = {"fraction_add": _fraction_add, "slope": _slope, "fraction": _fraction, "groups": _groups, "area": _area, "tree": _tree}
 
 
 def build(example: object, say: str) -> tuple[dict | None, str]:

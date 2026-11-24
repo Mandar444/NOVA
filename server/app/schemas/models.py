@@ -252,9 +252,9 @@ class FigureAction(BaseModel):
     type: Literal["draw_figure"]
     anchorRegionId: str
     title: Annotated[str, Field(max_length=60)] = ""
-    points: Annotated[dict[str, Annotated[list[float], Field(min_length=2, max_length=2)]], Field(min_length=1, max_length=16)]
-    segments: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=32)] = []
-    dashed: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=12)] = []
+    points: Annotated[dict[str, Annotated[list[float], Field(min_length=2, max_length=2)]], Field(min_length=1, max_length=48)]
+    segments: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=40)] = []
+    dashed: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=24)] = []
     arrows: Annotated[list[Annotated[list[str], Field(min_length=2, max_length=2)]], Field(max_length=16)] = []  # direction, motion, tree branches
     circles: Annotated[list[FigureCircle], Field(max_length=4)] = []
     sideLabels: Annotated[list[FigureLabel], Field(max_length=16)] = []

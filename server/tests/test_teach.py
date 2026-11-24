@@ -70,3 +70,35 @@ def test_unknown_kinds_may_use_one_validated_free_diagram(monkeypatch):
         {"type": "draw_figure", "title": "angle", "points": {"A": [0, 0], "B": [4, 0], "C": [3, 3]}, "segments": [["A", "B"], ["A", "C"]], "angleLabels": [{"at": "A", "text": "45°"}]},
         {"type": "run_script", "code": "x"}]}, topic="angles")
     assert [a["type"] for a in j["actions"]] == ["draw_figure"]
+
+
+def test_answer_is_checked_before_the_turn_and_old_questions_are_cleared(monkeypatch):
+    st = {"concept": "rise and run", "pending_question": "What is 4 ÷ 2?", "expected_answer": "2"}
+    j, fake = teach(monkeypatch, "2", {"say": "Yes, 2 is right: 4 up for 2 across is 4 ÷ 2 = 2.", "question": "", "example": None}, state=st)
+    assert "ANSWER CHECK: CORRECT" in fake.prompts[0]
+    assert "pending_question" not in j["lesson"]["state"] and "expected_answer" not in j["lesson"]["state"]  # never re-asked
+    _, fake = teach(monkeypatch, "8", {"say": "Not quite.", "question": "", "example": None}, state=st)
+    assert "ANSWER CHECK: INCORRECT" in fake.prompts[0] and "right answer is 2" in fake.prompts[0]
+    _, fake = teach(monkeypatch, "I have no idea", {"say": "Let us go slowly.", "question": "", "example": None}, state=st)
+    assert "do not quiz" in fake.prompts[0]
+
+
+def test_words_never_point_at_a_visual_that_is_not_drawn(monkeypatch):
+    j, _ = teach(monkeypatch, "Teach me differentiation", {
+        "say": "Look at the curve and its dashed tangent in the diagram. Slope means up 6 for 2 across, so 6 ÷ 2 = 3.",
+        "question": "", "example": {"kind": "slope", "rise": 6, "run": 2}})
+    assert "tangent" not in j["explanation"] and "6 ÷ 2 = 3" in j["explanation"]
+
+
+def test_fraction_addition_diagram_matches_the_sum(monkeypatch):
+    j, _ = teach(monkeypatch, "explain 1/2 + 1/3", {"say": "1/2 is 3/6 and 1/3 is 2/6, so together they make 5/6.", "question": "",
+                                                    "example": {"kind": "fraction_add", "a": "1/2", "b": "1/3"}}, topic="fractions")
+    f = j["actions"][0]
+    assert f["title"] == "1/2 + 1/3 = 3/6 + 2/6 = 5/6" and len(f["dashed"]) == 3 + 2 + 5
+
+
+def test_confused_or_simpler_requests_get_teaching_not_a_quiz(monkeypatch):
+    for said in ("Please explain it more simply.", "I have no idea", "I still don't get it"):
+        j, _ = teach(monkeypatch, said, {"say": "Think of 2 equal pieces. Both pieces make the whole bar, 2/2 = 1. So how much is shaded?",
+                                          "question": "How much is shaded?", "example": None})
+        assert j["lesson"]["question"] == "" and not j["explanation"].endswith("?") and "pending_question" not in j["lesson"]["state"], said

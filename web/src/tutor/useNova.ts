@@ -794,7 +794,7 @@ export function useNova(o: Options) {
         ? composeTable(a.title, a.header, a.rows, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary())
         : composeLines(a.title, a.lines, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary(), a.inks)
       const near = a.anchorRegionId !== 'page' ? regionById.get(a.anchorRegionId)?.bounds : anchorRects.current.get(ctx.requestId)
-      let at = placeBlock(pending, block.w, block.h, near)
+      let at = placeBlock(pending, block.w, block.h, near, lessonId ? 'below' : 'right') // lessons: below, in the visible lesson area (never under the Ask panel)
       if (a.type === 'write_table') {
         const old = [...pending.tutorObjects].reverse().find((t) => t.status === 'active' && t.action.type === 'write_ink' && t.action.purpose === 'content' && t.action.text.includes(' | '))
         if (old) {
