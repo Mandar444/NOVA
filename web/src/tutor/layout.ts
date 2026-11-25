@@ -28,7 +28,7 @@ export function estimateSize(a: TutorAction): { w: number; h: number } {
   }
 }
 
-export function placeBatch(page: Page, actions: TutorAction[], anchorBounds: (id: string) => Rect | undefined): Map<string, Rect & { leader: boolean }> {
+export function placeBatch(page: Page, actions: TutorAction[], anchorBounds: (id: string) => Rect | undefined, view?: Rect): Map<string, Rect & { leader: boolean }> {
   const placed = new Map<string, Rect & { leader: boolean }>()
   const obstacles: Rect[] = [
     ...(page.bg ? [{ x: 0, y: 0, w: page.bg.w + 24, h: page.bg.h }] : []), // the printed sheet: write in the grid beside it
@@ -39,12 +39,31 @@ export function placeBatch(page: Page, actions: TutorAction[], anchorBounds: (id
   ]
   const fits = (r: Rect) => r.x >= 8 && r.y >= 8 && r.x + r.w <= page.width - 8 && r.y + r.h <= page.height - 8 && !obstacles.some((o) => intersects(o, r))
   for (const a of actions) {
-    const anchor = anchorBounds(a.anchorRegionId) ?? { x: 40, y: 40, w: 0, h: 0 }
+    const src = anchorBounds(a.anchorRegionId)
+    const anchor = src ?? { x: 40, y: 40, w: 0, h: 0 }
     if (a.type === 'highlight_region') {
       placed.set(a.id, { ...inflate(anchor, 8), leader: false })
       continue
     }
     const { w, h } = estimateSize(a)
+    if (view) {
+      // inside what the student sees: beside / below the source when it is visible, else the view top-down;
+      // no free space → left out (the caller offers placement instead of covering the student's work)
+      const inView = (r: Rect) => r.x >= Math.max(8, view.x) && r.y >= Math.max(8, view.y) && r.x + r.w <= view.x + view.w && r.y + Math.min(r.h, view.h) <= view.y + view.h && !obstacles.some((o) => intersects(o, r))
+      const near = src && intersects(src, view) ? src : undefined
+      const cands: Rect[] = []
+      if (near) {
+        for (let dy = -8; dy <= 240; dy += 24) cands.push({ x: near.x + near.w + 40, y: near.y + dy, w, h })
+        for (let dy = 52; dy <= 400; dy += 24) cands.push({ x: Math.max(near.x, view.x + 8), y: near.y + near.h + dy, w, h })
+      }
+      for (let y = view.y; y < view.y + view.h; y += 24) for (let x = view.x; x + w <= view.x + view.w; x += 24) cands.push({ x, y, w, h })
+      const spot = cands.find(inView)
+      if (spot) {
+        placed.set(a.id, { ...spot, leader: false })
+        obstacles.push(inflate(spot, 8))
+      }
+      continue
+    }
     // the student writes their next lines below and beside their work: cards go to the right of everything the
     // student has written at this height (the page is endless and grows to the right), never underneath it
     const band = page.strokes.map(strokeBounds).filter((b) => b.y + b.h > anchor.y - 60 && b.y < anchor.y + Math.max(anchor.h, h) + 260)

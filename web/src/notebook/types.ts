@@ -139,6 +139,7 @@ export interface TutorObject {
   layout: Rect & { leader: boolean }
   caption?: string
   lesson?: string // the live lesson this diagram belongs to (its newer diagram replaces it)
+  questionId?: string // the printed question this answers (kept wherever on the page it is written)
 }
 
 export interface Turn {

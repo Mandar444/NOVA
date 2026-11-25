@@ -73,6 +73,31 @@ function useViewport() {
   return size
 }
 
+/**
+ * The notebook area the student can see right now, in notebook coordinates: the workspace minus the top bar, the
+ * bottom tools, the Ask panel (side) or sheet (bottom), a docked test panel and the on-screen keyboard.
+ */
+function visibleNotebookArea(v: View): Rect | null {
+  const wsEl = document.querySelector('[data-testid=workspace]')
+  if (!wsEl) return null
+  const ws = wsEl.getBoundingClientRect()
+  let left = ws.left, top = ws.top, right = ws.right, bottom = ws.bottom
+  const vv = window.visualViewport
+  if (vv) bottom = Math.min(bottom, vv.offsetTop + vv.height) // the on-screen keyboard
+  const rects = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
+  for (const r of rects('.ob-capsule, .ob-top')) if (r.top < ws.top + ws.height / 3) top = Math.max(top, r.bottom)
+  for (const r of rects('.ob-dock, .ob-phonebar, .ob-zoomcap, .ob-speak')) if (r.top > ws.top + ws.height / 2) bottom = Math.min(bottom, r.top)
+  for (const r of rects('.ask-panel')) {
+    if (r.left <= ws.left + 4 && r.right >= ws.right - 4) bottom = Math.min(bottom, r.top) // phone sheet
+    else right = Math.min(right, r.left)
+  }
+  for (const r of rects('.test-panel')) if (r.left > ws.left + 100) right = Math.min(right, r.left)
+  for (const r of rects('.ob-side, .pages-rail')) if (r.right < ws.left + ws.width / 2) left = Math.max(left, r.right)
+  const pad = 16
+  if (right - left < 2 * pad + 120 || bottom - top < 2 * pad + 60) return null
+  return { x: (left + pad - ws.left - v.tx) / v.scale, y: (top + pad - ws.top - v.ty) / v.scale, w: (right - left - 2 * pad) / v.scale, h: (bottom - top - 2 * pad) / v.scale }
+}
+
 export function NotebookScreen({ state, dispatch, settings, setSettings, saveStatus, saveError, onRetrySave, onBack, startAction, onStartConsumed, home, showWelcome, onWelcomeDone }: Props) {
   const homePdfRef = useRef<HTMLInputElement>(null)
   const restoreRef = useRef<HTMLInputElement>(null)
@@ -97,6 +122,10 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const [width, setWidth] = useState(INK_WIDTHS[1].value)
   const [lasso, setLasso] = useState(false)
   const [view, setViewRaw] = useState<View>({ scale: 1, tx: 16, ty: 16 })
+  const viewRef = useRef(view) // the latest pan / zoom, read when a reply arrives
+  viewRef.current = view
+  // items NOVA could not fit in view: the student taps where they go
+  const [placing, setPlacing] = useState<{ count: number; place: (at: { x: number; y: number }) => void; cancel: () => void } | null>(null)
   const [size, setSize] = useState({ w: 0, h: 0 })
   const [selected, setSelected] = useState<string | null>(null)
   const [ask, setAsk] = useState<{ mic: boolean; key: number; text?: string } | null>(null)
@@ -104,6 +133,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const [typedEdit, setTypedEdit] = useState<string | null>(null) // a dictated block being edited
   const [lesson, setLessonState] = useState<Lesson | null>(() => loadLesson(pageId)) // the live lesson on this page
   useEffect(() => setLessonState(loadLesson(pageId)), [pageId])
+  useEffect(() => setPlacing(null), [pageId]) // a held reply never lands on another page
   const setLesson = (l: Lesson | null) => { saveLesson(pageId, l); setLessonState(l) }
   const [typeFor, setTypeFor] = useState<{ regionId: string; text: string } | null>(null) // "Type the expression" for a line
   const [askAbout, setAskAbout] = useState<string | null>(null) // line the conversation is about (null = whole page)
@@ -157,6 +187,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     background: bgImage,
     penActive,
     onCapReached: () => toast('Automatic reading paused after 60 reads this session. Use Read on a line to continue.'),
+    visibleArea: () => visibleNotebookArea(viewRef.current),
+    onNeedsPlacement: (hold) => setPlacing(hold),
     onBatchApplied: (n, batchId) => {
       toast(`NOVA added ${n} ${n === 1 ? 'item' : 'items'}.`, { label: 'Undo', fn: () => undoBatch(batchId) })
       setTimeout(() => revealRef.current(batchId), 80) // once the new writing is on the page
@@ -185,6 +217,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   /** Bring what NOVA just wrote into view: it must never land off-screen or behind the Ask panel. */
   const revealRef = useRef<(batchId: string) => void>(() => undefined)
   revealRef.current = (batchId: string) => {
+    if (penActive.current) return // never move the view while the student is writing
     const pg = stateRef.current.doc.pages[pageId]
     const objs = pg?.tutorObjects.filter((t) => t.batchId === batchId && t.status === 'active' && t.action.type !== 'highlight_region' && t.action.type !== 'speak') ?? []
     if (!objs.length || !size.w) return
@@ -983,6 +1016,22 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
           }
           screenLayer={
             <>
+              {placing && (
+                <div className="place-overlay" data-testid="place-overlay" role="dialog" aria-label="Choose where NOVA writes"
+                  onPointerDown={(e) => {
+                    e.stopPropagation()
+                    const ws = document.querySelector('[data-testid=workspace]')?.getBoundingClientRect()
+                    if (!ws) return
+                    const v = viewRef.current
+                    placing.place({ x: (e.clientX - ws.left - v.tx) / v.scale, y: (e.clientY - ws.top - v.ty) / v.scale })
+                    setPlacing(null)
+                  }}>
+                  <div className="place-banner" onPointerDown={(e) => e.stopPropagation()}>
+                    No free space here. Tap where NOVA should write {placing.count === 1 ? 'this' : `these ${placing.count} items`}.
+                    <button className="link strong" onClick={() => { placing.cancel(); setPlacing(null) }}>Not now</button>
+                  </div>
+                </div>
+              )}
               <ReadbackLayer
                 page={page}
                 view={view}

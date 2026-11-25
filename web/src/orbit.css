@@ -605,3 +605,8 @@ button:disabled { opacity: 0.35; }
 /* phone: during a lesson the sheet stays low so the lesson diagram above it stays visible (even while typing) */
 .phone .ask-panel.sheet-mode.lesson-on, .ask-panel.sheet-mode.lesson-on,
 .phone .ask-panel.sheet-mode.lesson-on:focus-within, .ask-panel.sheet-mode.lesson-on:focus-within { max-height: 46dvh !important; }
+
+/* no free space in view: the student taps where NOVA writes */
+.place-overlay { position: absolute; inset: 0; z-index: 30; cursor: crosshair; background: rgba(40, 40, 120, 0.04); }
+.place-banner { position: absolute; top: 84px; left: 50%; transform: translateX(-50%); max-width: calc(100% - 32px); display: flex; gap: 12px; align-items: center;
+  background: var(--nv-surface, #fff); color: var(--nv-text, #222); border-radius: 14px; padding: 10px 14px; box-shadow: 0 4px 18px rgba(0,0,0,.14); font-size: 14px; cursor: default; }

@@ -13,12 +13,12 @@ import { speak, stopSpeaking, voiceRepliesOn } from '../voice/speech'
 import { trace } from './trace'
 import { readLocally, localReaderEnabled, warmLocalReader, engineText, type LocalResult, type LocalAnswers } from '../recognition/localReader'
 import { ApiFailure, INTERACTIVE_DEADLINE_MS, TEACHING_DEADLINE_MS, api, type Clarification, type RequestContext, type TutorPayload, type TutorResult } from './api'
-import { placeBatch } from './layout'
+import { estimateSize, placeBatch } from './layout'
 import { getLibrary } from '../handwriting/library'
 import { placeInk } from '../handwriting/place'
 import { chosenOption } from './options'
 import { composeExplained } from '../handwriting/explain'
-import { blockBounds, composeLines, composeTable, moveBlock, placeBlock } from '../handwriting/blocks'
+import { blockBounds, composeLines, composeTable, moveBlock, placeBlock, placeInView, type Block } from '../handwriting/blocks'
 import { composeFigure, figureText } from '../handwriting/figure'
 import { styleFromRegion } from '../handwriting/style'
 
@@ -51,6 +51,10 @@ interface Options {
   penActive: RefObject<boolean>
   onCapReached: () => void
   onBatchApplied: (count: number, batchId: string) => void
+  /** The part of the notebook the student can see right now (notebook coordinates, chrome / Ask / keyboard excluded). */
+  visibleArea?: () => Rect | null
+  /** Nothing fits in view: ask the student where these items go (they never cover the student's work). */
+  onNeedsPlacement?: (hold: { count: number; place: (at: { x: number; y: number }) => void; cancel: () => void }) => void
 }
 
 function makeContext(page: Page, region: Region, reading?: Reading): RequestContext {
@@ -813,23 +817,39 @@ export function useNova(o: Options) {
     if (lessonId && !fresh.length && res.lesson?.diagram === 'rejected') for (const t of p.tutorObjects) if (t.lesson === lessonId && t.status === 'active' && !retiring.includes(t.id)) retiring.push(t.id)
     const pending = { ...p, tutorObjects: p.tutorObjects.filter((t) => !retiring.includes(t.id)) }
     const replaced: string[] = [...retiring]
+    // where the student is looking NOW (the reply may arrive after panning / zooming): new writing goes there
+    const view = opts.current.visibleArea?.() ?? null
+    const sourceOf = (id: string) => (id !== 'page' ? regionById.get(id)?.bounds : anchorRects.current.get(ctx.requestId))
+    const seen = (r?: Rect) => !!r && !!view && intersects(r, view)
+    // an answer written away from its question names the question (its ownership never changes)
+    const srcRegion = regionById.get(ctx.regionId) ?? (problemId ? regionById.get(problemId) : undefined)
+    const srcText = srcRegion ? readingText(p.readings[srcRegion.id]) : null
+    const refText = ex?.exam ? `Question ${ex.exam.number}` : srcText ? `For ${srcText.length > 32 ? srcText.slice(0, 31) + '…' : srcText}` : null
+    const offscreen = (id: string) => !!view && !!sourceOf(id) && !seen(sourceOf(id))
+    const held = new Map<string, { a: TutorAction; block?: Block }>()
+    let prev: Rect | undefined // the block just written: the next one goes under it (explanation + diagram together)
     for (let k = 0; k < fresh.length; k++) {
-      const a = fresh[k]
+      let a = fresh[k]
       if (a.type !== 'write_lines' && a.type !== 'write_table' && a.type !== 'draw_figure') continue
+      if (refText && offscreen(a.anchorRegionId)) a = { ...a, title: a.title ? `${refText}: ${a.title}` : refText }
       const block = a.type === 'draw_figure'
         ? composeFigure(a, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary())
         : a.type === 'write_table'
         ? composeTable(a.title, a.header, a.rows, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary())
         : composeLines(a.title, a.lines, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary(), a.inks)
-      const near = a.anchorRegionId !== 'page' ? regionById.get(a.anchorRegionId)?.bounds : anchorRects.current.get(ctx.requestId)
-      let at = placeBlock(pending, block.w, block.h, near, lessonId ? 'below' : 'right') // lessons: below, in the visible lesson area (never under the Ask panel)
+      const src = sourceOf(a.anchorRegionId)
+      let at: { x: number; y: number } | null
+      if (view) {
+        at = placeInView(pending, block.w, block.h, view, prev ?? (seen(src) ? src : undefined), prev || lessonId ? 'below' : 'right')
+        if (!at) { held.set(a.id, { a, block }); continue }
+      } else at = placeBlock(pending, block.w, block.h, src, lessonId ? 'below' : 'right')
       if (a.type === 'write_table') {
         const old = [...pending.tutorObjects].reverse().find((t) => t.status === 'active' && t.action.type === 'write_ink' && t.action.purpose === 'content' && t.action.text.includes(' | '))
-        if (old) {
+        if (old && (!view || intersects(old.layout, view))) {
           replaced.push(old.id)
           pending.tutorObjects = pending.tutorObjects.filter((t) => t.id !== old.id)
           // same spot as the table it replaces (its "right of" candidate is exactly the old top-left corner)
-          at = placeBlock(pending, block.w, block.h, { x: old.layout.x - 60, y: old.layout.y, w: 0, h: 0 })
+          at = view ? placeInView(pending, block.w, block.h, view, { x: old.layout.x - 60, y: old.layout.y, w: 0, h: 0 }) ?? at : placeBlock(pending, block.w, block.h, { x: old.layout.x - 60, y: old.layout.y, w: 0, h: 0 })
         }
       }
       const strokes = moveBlock(block, at.x, at.y)
@@ -838,11 +858,55 @@ export function useNova(o: Options) {
       fresh[k] = { id: a.id, type: 'write_ink', anchorRegionId: 'page', text, strokes, width: contentStyle.width, purpose: 'content', verified: a.type === 'draw_figure' ? true : a.type === 'write_table' ? a.unverifiedCells === 0 : a.verified.every(Boolean), tone: 'nova', colors: block.colors }
       inked.set(a.id, { strokes, width: contentStyle.width, bounds })
       pending.tutorObjects.push({ id: a.id, layout: { ...bounds, leader: false }, status: 'active', action: fresh[k] } as TutorObject)
+      prev = bounds
     }
     const pageAnchor = anchorRects.current.get(ctx.requestId)
-    const layout = placeBatch(pending, fresh.filter((a) => !inked.has(a.id)), (id) => regionById.get(id)?.bounds ?? (id === 'page' ? pageAnchor : undefined))
+    const cards = fresh.filter((a) => !inked.has(a.id) && !held.has(a.id)).map((a) =>
+      refText && a.type === 'add_note' && offscreen(a.anchorRegionId) ? { ...a, text: `${refText}: ${a.text}` } : a)
+    const layout = placeBatch(pending, cards, (id) => regionById.get(id)?.bounds ?? (id === 'page' ? pageAnchor : undefined), view ?? undefined)
+    for (const a of cards) if (view && !layout.has(a.id)) held.set(a.id, { a })
     for (const [id, ink] of inked) layout.set(id, { ...ink.bounds, leader: false })
-    const objects: TutorObject[] = fresh.map((a) => {
+    const byId = new Map(cards.map((a) => [a.id, a]))
+    const toObject = (a: TutorAction, lay: Rect & { leader: boolean }, batch: string): TutorObject => {
+      const anchorId = regionById.has(a.anchorRegionId) || a.anchorRegionId === 'page' ? a.anchorRegionId : ctx.regionId
+      return {
+        id: a.id, requestId: ctx.requestId, batchId: batch, anchorRegionId: anchorId,
+        sourceHash: regionById.get(anchorId)?.sourceHash ?? ctx.sourceHash, createdAt: Date.now(), author: 'tutor', status: 'active',
+        action: { ...a, anchorRegionId: anchorId } as TutorAction,
+        caption: a === visual && !hasNote && a.type !== 'plot_function' ? noteText : undefined,
+        layout: lay, ...(lessonId ? { lesson: lessonId } : {}), ...(ex?.exam?.id ? { questionId: ex.exam.id } : {}),
+      }
+    }
+    if (held.size) {
+      // no free space in view: the student picks the spot (the chat already has the whole reply)
+      const items = [...held.values()]
+      opts.current.onNeedsPlacement?.({
+        count: items.length,
+        cancel: () => undefined,
+        place: (at) => {
+          const p2 = page()
+          if (!p2 || p2.id !== ctx.pageId) return // never into another page
+          let y = at.y
+          const placedObjs: TutorObject[] = []
+          for (const { a, block } of items) {
+            if (block) {
+              const strokes = moveBlock(block, at.x, y)
+              const bounds = blockBounds({ strokes, w: block.w, h: block.h })
+              placedObjs.push(toObject({ id: a.id, type: 'write_ink', anchorRegionId: 'page', text: a.type === 'draw_figure' ? figureText(a) : a.type === 'write_lines' ? a.lines.join('\n') : a.type === 'write_table' ? [a.header.join(' | '), ...a.rows.map((r) => r.join(' | '))].join('\n') : '', strokes, width: contentStyle.width, purpose: 'content', verified: a.type === 'draw_figure' || (a.type === 'write_table' ? a.unverifiedCells === 0 : a.type === 'write_lines' ? a.verified.every(Boolean) : true), tone: 'nova', colors: block.colors } as TutorAction, { ...bounds, leader: false }, `${ctx.requestId}:placed`))
+              y = bounds.y + bounds.h + 24
+            } else {
+              const { w, h } = estimateSize(a)
+              placedObjs.push(toObject(a, { x: at.x, y, w, h, leader: false }, `${ctx.requestId}:placed`))
+              y += h + 24
+            }
+          }
+          opts.current.dispatch({ type: 'applyTutorBatch', pageId: p2.id, contentRevision: p2.contentRevision, batchId: `${ctx.requestId}:placed`, objects: placedObjs, turns: [] })
+          opts.current.onBatchApplied(placedObjs.length, `${ctx.requestId}:placed`)
+        },
+      })
+    }
+    const objects: TutorObject[] = fresh.filter((a) => !held.has(a.id)).map((a0) => {
+      const a = byId.get(a0.id) ?? a0
       const anchorId = regionById.has(a.anchorRegionId) || a.anchorRegionId === 'page' ? a.anchorRegionId : ctx.regionId
       return {
         id: a.id,
@@ -857,6 +921,7 @@ export function useNova(o: Options) {
         caption: a === visual && !hasNote && a.type !== 'plot_function' ? noteText : undefined,
         layout: layout.get(a.id) ?? { x: 40, y: 40, w: 300, h: 80, leader: false },
         ...(lessonId ? { lesson: lessonId } : {}),
+        ...(ex?.exam?.id ? { questionId: ex.exam.id } : {}),
       }
     })
     const turns: Turn[] = []

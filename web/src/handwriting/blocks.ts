@@ -109,13 +109,43 @@ export function composeTable(head: string, header: string[], rows: string[][], s
 }
 
 /** First free spot for a w×h block: beside the selected/last line if possible, else the first free band of the page. */
-export function placeBlock(page: Page, w: number, h: number, near?: Rect, prefer: 'right' | 'below' = 'right'): { x: number; y: number } {
-  const obstacles: Rect[] = [
+function blockObstacles(page: Page): Rect[] {
+  return [
     ...(page.bg ? [{ x: 0, y: 0, w: page.bg.w + 24, h: page.bg.h }] : []), // the printed sheet: write in the grid beside it
     ...page.strokes.map((s) => inflate(strokeBounds(s), 10)),
     ...page.regions.map((r) => ({ x: r.bounds.x - 4, y: r.bounds.y + r.bounds.h, w: Math.max(r.bounds.w, 340), h: 46 })),
     ...page.tutorObjects.filter((t) => t.status !== 'dismissed' && t.action.type !== 'highlight_region').map((t) => inflate(t.layout, 12)),
   ]
+}
+
+/**
+ * Free space for a block INSIDE the area the student is looking at (notebook coordinates). Beside / below `near`
+ * (the visible source question, or the block written just before) first, then the visible area top-down. A block
+ * taller than the view starts at its top and continues downwards (never sideways out of view). null = no free space:
+ * the caller asks the student where to put it instead of covering their work.
+ */
+export function placeInView(page: Page, w: number, h: number, view: Rect, near?: Rect, prefer: 'right' | 'below' = 'right'): { x: number; y: number } | null {
+  const obstacles = blockObstacles(page)
+  const fits = (x: number, y: number) => {
+    if (x < Math.max(24, view.x) || y < Math.max(24, view.y) || x + w > view.x + view.w) return false
+    if (y + Math.min(h, view.h) > view.y + view.h) return false
+    const r = { x, y, w, h }
+    return !obstacles.some((o) => intersects(o, r))
+  }
+  if (near) {
+    const lx = Math.max(24, view.x, near.x)
+    const right: [number, number] = [near.x + near.w + 60, Math.max(near.y, view.y)]
+    const below: [number, number] = [lx, near.y + near.h + 52]
+    const order = prefer === 'below' ? [below, right] : [right, below]
+    for (const [x, y] of order) if (fits(x, y)) return { x, y }
+    for (let dy = 76; near.y + near.h + dy < view.y + view.h; dy += 24) if (fits(lx, near.y + near.h + dy)) return { x: lx, y: near.y + near.h + dy }
+  }
+  for (let y = Math.max(24, view.y); y < view.y + view.h; y += 24) for (let x = Math.max(24, view.x); x + w <= view.x + view.w; x += 24) if (fits(x, y)) return { x, y }
+  return null
+}
+
+export function placeBlock(page: Page, w: number, h: number, near?: Rect, prefer: 'right' | 'below' = 'right'): { x: number; y: number } {
+  const obstacles = blockObstacles(page)
   // the grid is endless: only the left/top edges are hard limits (the page grows to fit what NOVA writes)
   const fits = (x: number, y: number) => {
     const r = { x, y, w, h }
