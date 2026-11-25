@@ -943,7 +943,8 @@ export function useNova(o: Options) {
     const turns: Turn[] = []
     const now = Date.now()
     if (!ex?.acked) turns.push({ role: 'student', text: payload.question || intentLabel(payload.intent), at: now, problemId }) // already shown with the instant verdict
-    turns.push({ role: 'tutor', text: res.explanation, ...(res.detail ? { detail: res.detail } : {}), at: now, problemId })
+    const wrote = objects.some((o) => o.action.type !== 'highlight_region' && o.action.type !== 'speak') || held.size > 0
+    turns.push({ role: 'tutor', text: res.explanation, ...(res.detail ? { detail: res.detail } : {}), at: now, problemId, ...(wrote ? { batchId: ctx.requestId } : {}) })
     const assisted = payload.intent !== 'check' && payload.intent !== 'plot'
     for (const id of replaced) opts.current.dispatch({ type: 'dismissTutor', pageId: p.id, id })
     // make sure the endless sheet covers whatever NOVA just wrote, so it can be scrolled to

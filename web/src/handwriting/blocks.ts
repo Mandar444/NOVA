@@ -40,17 +40,74 @@ function title(text: string, style: HandStyle, lib?: GlyphLibrary): Block | null
   return { strokes, w: c.width, h: h + style.height * 0.3 }
 }
 
-/** A line split at spaces so each piece is at most maxW wide (a single long word stays whole). */
-function wrapLine(line: string, maxW: number, style: HandStyle, lib?: GlyphLibrary): string[] {
-  const width = (s: string) => compose(s, style, lib).width
-  if (width(line) <= maxW) return [line]
+const OP = /^(=|\+|-|−|–|×|÷|\*|\/|<|>|≤|≥|≈|±|→|⇒)$/
+const REL = /^(=|<|>|≤|≥|≈)$/
+
+/** Words, with each maths expression kept as one piece: a line never breaks next to an operator. */
+function units(line: string): string[] {
   const out: string[] = []
-  let cur = ''
-  for (const word of line.split(' ')) {
-    const cand = cur ? `${cur} ${word}` : word
-    if (cur && width(cand) > maxW) { out.push(cur); cur = word } else cur = cand
+  for (const tok of line.split(' ').filter(Boolean)) {
+    const prev = out[out.length - 1]
+    if (prev !== undefined && (OP.test(tok) || OP.test(prev.slice(prev.lastIndexOf(' ') + 1)))) out[out.length - 1] = `${prev} ${tok}`
+    else out.push(tok)
   }
-  if (cur) out.push(cur)
+  return out
+}
+
+/**
+ * An expression too wide for maxW, broken only before a top-level operator, each continuation aligned under the
+ * relation ("= …" under "=", "+ …" under the first term) or with a small hanging indent; null if no break fits.
+ */
+function breakExpression(expr: string, maxW: number, width: (s: string) => number, hang: number): WrapPart[] | null {
+  const toks = expr.split(' ')
+  let depth = 0
+  const chunks: string[][] = []
+  toks.forEach((t, i) => {
+    if (i === 0 || (depth === 0 && OP.test(t))) chunks.push([t])
+    else chunks[chunks.length - 1].push(t)
+    for (const ch of t) depth += ch === '(' || ch === '[' ? 1 : ch === ')' || ch === ']' ? -1 : 0
+  })
+  if (chunks.length < 2) return null
+  const eq = toks.findIndex((t, i) => i > 0 && REL.test(t))
+  const left = eq > 0 ? toks.slice(0, eq).join(' ') : ''
+  const relX = left ? width(`${left} =`) - width('=') : hang
+  const termX = left ? width(`${left} = x`) - width('x') : hang
+  const out: WrapPart[] = []
+  let cur = chunks[0].join(' '), dx = 0
+  for (const ch of chunks.slice(1)) {
+    const piece = ch.join(' ')
+    if (dx + width(`${cur} ${piece}`) <= maxW) { cur = `${cur} ${piece}`; continue }
+    out.push({ text: cur, dx })
+    const aligned = REL.test(ch[0]) ? relX : termX
+    dx = aligned + width(piece) <= maxW ? aligned : hang
+    cur = piece
+    if (dx + width(cur) > maxW) return null
+  }
+  out.push({ text: cur, dx })
+  return out.every((p) => p.dx + width(p.text) <= maxW) ? out : null
+}
+
+export interface WrapPart { text: string; dx: number }
+
+/**
+ * A line wrapped to maxW: prose between words; a maths expression kept whole, or (if it alone is too wide) broken
+ * before an operator with an aligned continuation; failing that it stays intact (wider than maxW: the caller's
+ * placement fallback applies). Never shrunk.
+ */
+export function wrapLine(line: string, maxW: number, style: HandStyle, lib?: GlyphLibrary): WrapPart[] {
+  const width = (s: string) => (s ? compose(s, style, lib).width : 0)
+  if (width(line) <= maxW) return [{ text: line, dx: 0 }]
+  const out: WrapPart[] = []
+  let cur = ''
+  for (const u of units(line)) {
+    const cand = cur ? `${cur} ${u}` : u
+    if (width(cand) <= maxW) { cur = cand; continue }
+    if (cur) out.push({ text: cur, dx: 0 })
+    cur = ''
+    if (width(u) <= maxW) { cur = u; continue }
+    out.push(...(breakExpression(u, maxW, width, style.height * 1.2) ?? [{ text: u, dx: 0 }]))
+  }
+  if (cur) out.push({ text: cur, dx: 0 })
   return out
 }
 
@@ -69,13 +126,13 @@ export function composeLines(head: string, lines: string[], style: HandStyle, li
   lines.forEach((line, i) => {
     const st = { ...style, seed: style.seed + i * 7 }
     // a narrow view (a phone) wraps long lines instead of running off the screen
-    for (const part of maxW ? wrapLine(line, maxW, st, lib) : [line]) {
-      const c = compose(part, st, lib)
-      const moved = shift(c.strokes, 0, y - c.top)
+    for (const part of maxW ? wrapLine(line, maxW, st, lib) : [{ text: line, dx: 0 }]) {
+      const c = compose(part.text, st, lib)
+      const moved = shift(c.strokes, part.dx, y - c.top)
       strokes.push(...moved)
       colors.push(...moved.map(() => INK[inks?.[i] ?? 'blue']))
       y += c.bottom - c.top + style.height * 0.55
-      w = Math.max(w, c.width)
+      w = Math.max(w, part.dx + c.width)
     }
   })
   return { strokes, w, h: y, colors }

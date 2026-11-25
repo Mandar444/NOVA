@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newPage } from '../notebook/doc'
 import type { Page, Rect, Stroke, TutorAction } from '../notebook/types'
-import { composeLines, placeInView } from './blocks'
+import { composeLines, placeInView, wrapLine } from './blocks'
 import { placeBatch } from '../tutor/layout'
 
 const inside = (r: Rect, v: Rect) => r.x >= v.x && r.y >= v.y && r.x + r.w <= v.x + v.w && r.y + r.h <= v.y + v.h
@@ -55,6 +55,38 @@ describe('placement in the visible notebook area', () => {
     expect(narrow.w).toBeLessThanOrEqual(330)
     expect(narrow.h).toBeGreaterThan(wide.h)
     expect(placeInView(page(), narrow.w, narrow.h, { x: 1800, y: 1500, w: 358, h: 690 })).not.toBeNull()
+  })
+
+  describe('maths-aware wrapping', () => {
+    const style = { height: 22, width: 2, slant: 0, seed: 3 }
+    const w = (s: string) => composeLines('', [s], style).w
+    it('wraps prose between words but keeps an expression whole', () => {
+      const line = 'In a right-angled triangle the sides satisfy a^2 + b^2 = c^2'
+      const maxW = w('a^2 + b^2 = c^2') + 10
+      const parts = wrapLine(line, maxW, style)
+      expect(parts.length).toBeGreaterThan(1)
+      expect(parts.some((p) => p.text === 'a^2 + b^2 = c^2' || p.text.endsWith('a^2 + b^2 = c^2'))).toBe(true)
+      for (const p of parts) expect(/(^|\s)(=|\+)$|^(=|\+)(\s|$)/.test(p.text) && p.dx === 0).toBe(false) // no dangling operator
+    })
+    it('breaks a too-wide expression only before an operator, aligned under the equals sign', () => {
+      const expr = 'c^2 = 3^2 + 4^2 = 9 + 16 = 25'
+      const maxW = w('c^2 = 3^2 + 4^2') + 4
+      const parts = wrapLine(expr, maxW, style)
+      expect(parts.length).toBeGreaterThan(1)
+      expect(parts[0].text.startsWith('c^2 =')).toBe(true)
+      const eqX = w('c^2 =') - w('=')
+      for (const p of parts.slice(1)) {
+        expect(/^(=|\+)/.test(p.text)).toBe(true)
+        if (p.text.startsWith('=')) expect(Math.abs(p.dx - eqX)).toBeLessThan(1)
+      }
+      expect(parts.map((p) => p.text).join(' ')).toBe(expr) // nothing lost or reordered
+    })
+    it('keeps an expression with no break point intact (wider than the column: placement falls back), never shrunk', () => {
+      const tight = '2x+3=7,x=2,check:2(2)+3=7'
+      const parts = wrapLine(tight, 60, style)
+      expect(parts).toEqual([{ text: tight, dx: 0 }])
+      expect(composeLines('', [tight], style, undefined, undefined, 60).w).toBe(w(tight))
+    })
   })
 
   it('cards stay in view; an off-screen source does not pull them out of view', () => {

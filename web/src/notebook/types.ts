@@ -148,6 +148,7 @@ export interface Turn {
   detail?: string // longer explanation, opened on request
   at: number
   problemId?: string
+  batchId?: string // the notes this reply wrote on the page ("Show on page" brings them into view)
 }
 
 export interface Attempt {

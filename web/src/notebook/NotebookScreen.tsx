@@ -192,6 +192,11 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     onBatchApplied: (n, batchId) => {
       toast(`NOVA added ${n} ${n === 1 ? 'item' : 'items'}.`, { label: 'Undo', fn: () => undoBatch(batchId) })
       setTimeout(() => revealRef.current(batchId), 80) // once the new writing is on the page
+      // only the start is in view (taller than the space above the sheet / keyboard): say so, and offer the rest
+      setTimeout(() => {
+        const hidden = notesHidden(batchId)
+        if (hidden) toast(`NOVA's notes continue ${hidden}.`, { label: 'Show on page', fn: () => showNotesRef.current(batchId) })
+      }, 400)
     },
   })
 
@@ -373,6 +378,48 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
 
   useEffect(() => setSideTab(ask ? 'ask' : 'test'), [ask])
   /** Bring a line into view (from a reply's "Show on page"). */
+  /** The active NOVA objects of a reply (its main batch and anything the student placed by tapping). */
+  const notesBox = (batchId: string): Rect | null => {
+    const base = batchId.replace(/:placed$/, '')
+    const objs = (stateRef.current.doc.pages[pageId]?.tutorObjects ?? []).filter((t) => (t.batchId === base || t.batchId === `${base}:placed`) && t.status === 'active' && t.action.type !== 'highlight_region' && t.action.type !== 'speak')
+    if (!objs.length) return null
+    const x0 = Math.min(...objs.map((t) => t.layout.x)), y0 = Math.min(...objs.map((t) => t.layout.y))
+    return { x: x0, y: y0, w: Math.max(...objs.map((t) => t.layout.x + t.layout.w)) - x0, h: Math.max(...objs.map((t) => t.layout.y + t.layout.h)) - y0 }
+  }
+  /** Where a reply's notes run out of sight, in words ("under the Ask panel", "below the keyboard", "below"), or null. */
+  const notesHidden = (batchId: string): string | null => {
+    const b = notesBox(batchId), area = visibleNotebookArea(viewRef.current)
+    if (!b || !area || (b.y + b.h <= area.y + area.h + 1 && b.x + b.w <= area.x + area.w + 1)) return null
+    const vv = window.visualViewport
+    if (vv && vv.height < window.innerHeight - 120) return 'below the keyboard'
+    return document.querySelector('.ask-panel') && phone ? 'under the Ask panel' : 'below'
+  }
+  /** "Show on page" for a reply's notes: fold the sheet and keyboard away, then scroll just enough to show the rest. */
+  const showNotesRef = useRef<(batchId: string) => void>(() => undefined)
+  showNotesRef.current = (batchId: string) => {
+    if (penActive.current || !notesBox(batchId)) return // never move the view while the student is writing
+    if (phone && ask) setAsk(null)
+    ;(document.activeElement as HTMLElement | null)?.blur?.()
+    setTimeout(() => {
+      const b = notesBox(batchId), area = visibleNotebookArea(viewRef.current)
+      if (!b || !area || penActive.current) return
+      setView((v) => {
+        let { tx, ty } = v
+        // the hidden rest scrolls up into the free area, at most ~one screen per press (the end lands at its bottom)
+        if (b.y + b.h > area.y + area.h) ty -= Math.min(b.y + b.h - (area.y + area.h), area.h * 0.85) * v.scale
+        else if (b.y < area.y) ty += (area.y - b.y) * v.scale
+        if (b.x + b.w > area.x + area.w) tx -= Math.min(b.x + b.w - (area.x + area.w), b.x - area.x) * v.scale
+        else if (b.x < area.x) tx += (area.x - b.x) * v.scale
+        return tx === v.tx && ty === v.ty ? v : { ...v, tx, ty }
+      })
+      // still more below (taller than the screen): offer the next part
+      setTimeout(() => {
+        const hidden = notesHidden(batchId)
+        if (hidden) toast(`NOVA's notes continue ${hidden}.`, { label: 'Show on page', fn: () => showNotesRef.current(batchId) })
+      }, 200)
+    }, 350)
+  }
+
   const showRegion = (regionId: string) => {
     const b = regionBounds(regionId)
     if (!b || !size.w) return
@@ -792,6 +839,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
         onClose={() => setAsk(null)}
         onStop={nova.cancel}
         onShow={(id) => page.regions.some((r) => r.id === id) && showRegion(id)}
+        onShowNotes={(id) => showNotesRef.current(id)}
         lesson={lesson?.topic ?? null}
         onEndLesson={() => { setLesson(null); toast('Lesson ended.') }}
       />

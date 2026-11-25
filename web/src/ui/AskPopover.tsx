@@ -26,6 +26,7 @@ interface Props {
   onEndLesson?: () => void
   onStop?: () => void // stop the answer NOVA is working on
   onShow?: (regionId: string) => void // bring the line a reply is about into view
+  onShowNotes?: (batchId: string) => void // bring the notes a reply wrote into view (they may continue under the sheet)
 }
 
 /** How long a pause ends a spoken turn: a sentence that sounds unfinished ("…because", "…so the", "um") gets more time. */
@@ -51,7 +52,7 @@ const HELP_PAGE: { label: string; q: string; tone: string }[] = [
   { label: 'Full solution', q: 'Show me the full worked solution.', tone: 'solution' },
 ]
 
-export function AskPanel({ docked, startWithMic, initialText, turns, status, about, onClearAbout, onSend, onClose, offsetRight, onStop, onShow, lesson, onEndLesson }: Props) {
+export function AskPanel({ docked, startWithMic, initialText, turns, status, about, onClearAbout, onSend, onClose, offsetRight, onStop, onShow, onShowNotes, lesson, onEndLesson }: Props) {
   // the draft belongs to the voice session, not to this panel: closing the panel keeps it (typed or spoken)
   const [voice, session] = useVoice('ask')
   const speech = useSpeakState()
@@ -220,7 +221,9 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
             )}
             {t.role === 'tutor' && (
               <span className="bubble-actions">
-                {t.problemId && onShow && <button onClick={() => onShow(t.problemId!)}>Show on page</button>}
+                {t.batchId && onShowNotes
+                  ? <button onClick={() => onShowNotes(t.batchId!)}>Show on page</button>
+                  : t.problemId && onShow && <button onClick={() => onShow(t.problemId!)}>Show on page</button>}
                 {speech.key === `turn:${t.at}` && (speech.status === 'speaking' || speech.status === 'loading')
                   ? <button data-testid="speak-stop" onClick={() => stopSpeaking()}>■ Stop</button>
                   : <button data-testid="speak-play" onClick={() => void speak(t.text, `turn:${t.at}`)}>{speech.key === `turn:${t.at}` ? '▶ Play' : '▶ Replay'}</button>}
