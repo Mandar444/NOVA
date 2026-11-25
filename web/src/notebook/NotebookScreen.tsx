@@ -86,7 +86,8 @@ function visibleNotebookArea(v: View): Rect | null {
   if (vv) bottom = Math.min(bottom, vv.offsetTop + vv.height) // the on-screen keyboard
   const rects = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
   for (const r of rects('.ob-capsule, .ob-top')) if (r.top < ws.top + ws.height / 3) top = Math.max(top, r.bottom)
-  for (const r of rects('.ob-dock, .ob-phonebar, .ob-zoomcap, .ob-speak')) if (r.top > ws.top + ws.height / 2) bottom = Math.min(bottom, r.top)
+  // (a toast near the bottom counts too: the end of the notes must not land under it)
+  for (const r of rects('.ob-dock, .ob-phonebar, .ob-zoomcap, .ob-speak, .toast')) if (r.top > ws.top + ws.height / 2) bottom = Math.min(bottom, r.top)
   for (const r of rects('.ask-panel')) {
     if (r.left <= ws.left + 4 && r.right >= ws.right - 4) bottom = Math.min(bottom, r.top) // phone sheet
     else right = Math.min(right, r.left)
