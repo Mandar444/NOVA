@@ -223,6 +223,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     if (!objs.length || !size.w) return
     const x0 = Math.min(...objs.map((t) => t.layout.x)), y0 = Math.min(...objs.map((t) => t.layout.y))
     const x1 = Math.max(...objs.map((t) => t.layout.x + t.layout.w)), y1 = Math.max(...objs.map((t) => t.layout.y + t.layout.h))
+    const area = visibleNotebookArea(viewRef.current) // already where the student is looking: the view stays put
+    if (area && x0 >= area.x - 1 && y0 >= area.y - 1 && x1 <= area.x + area.w + 1 && y1 <= area.y + area.h + 1) return
     // the part of the workspace nothing covers (the Ask panel sits on the right, or over the bottom on a phone)
     const visW = size.w - ((ask || dictate) && !phone ? 432 : 0)
     const ws = document.querySelector('[data-testid=workspace]')?.getBoundingClientRect()

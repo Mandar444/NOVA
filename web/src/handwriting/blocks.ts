@@ -40,7 +40,21 @@ function title(text: string, style: HandStyle, lib?: GlyphLibrary): Block | null
   return { strokes, w: c.width, h: h + style.height * 0.3 }
 }
 
-export function composeLines(head: string, lines: string[], style: HandStyle, lib?: GlyphLibrary, inks?: (keyof typeof INK)[]): Block {
+/** A line split at spaces so each piece is at most maxW wide (a single long word stays whole). */
+function wrapLine(line: string, maxW: number, style: HandStyle, lib?: GlyphLibrary): string[] {
+  const width = (s: string) => compose(s, style, lib).width
+  if (width(line) <= maxW) return [line]
+  const out: string[] = []
+  let cur = ''
+  for (const word of line.split(' ')) {
+    const cand = cur ? `${cur} ${word}` : word
+    if (cur && width(cand) > maxW) { out.push(cur); cur = word } else cur = cand
+  }
+  if (cur) out.push(cur)
+  return out
+}
+
+export function composeLines(head: string, lines: string[], style: HandStyle, lib?: GlyphLibrary, inks?: (keyof typeof INK)[], maxW?: number): Block {
   const strokes: Pt[][] = []
   const colors: string[] = []
   let y = 0
@@ -53,12 +67,16 @@ export function composeLines(head: string, lines: string[], style: HandStyle, li
     w = t.w
   }
   lines.forEach((line, i) => {
-    const c = compose(line, { ...style, seed: style.seed + i * 7 }, lib)
-    const moved = shift(c.strokes, 0, y - c.top)
-    strokes.push(...moved)
-    colors.push(...moved.map(() => INK[inks?.[i] ?? 'blue']))
-    y += c.bottom - c.top + style.height * 0.55
-    w = Math.max(w, c.width)
+    const st = { ...style, seed: style.seed + i * 7 }
+    // a narrow view (a phone) wraps long lines instead of running off the screen
+    for (const part of maxW ? wrapLine(line, maxW, st, lib) : [line]) {
+      const c = compose(part, st, lib)
+      const moved = shift(c.strokes, 0, y - c.top)
+      strokes.push(...moved)
+      colors.push(...moved.map(() => INK[inks?.[i] ?? 'blue']))
+      y += c.bottom - c.top + style.height * 0.55
+      w = Math.max(w, c.width)
+    }
   })
   return { strokes, w, h: y, colors }
 }
@@ -109,7 +127,7 @@ export function composeTable(head: string, header: string[], rows: string[][], s
 }
 
 /** First free spot for a w×h block: beside the selected/last line if possible, else the first free band of the page. */
-function blockObstacles(page: Page): Rect[] {
+export function blockObstacles(page: Page): Rect[] {
   return [
     ...(page.bg ? [{ x: 0, y: 0, w: page.bg.w + 24, h: page.bg.h }] : []), // the printed sheet: write in the grid beside it
     ...page.strokes.map((s) => inflate(strokeBounds(s), 10)),

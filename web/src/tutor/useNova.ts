@@ -18,7 +18,7 @@ import { getLibrary } from '../handwriting/library'
 import { placeInk } from '../handwriting/place'
 import { chosenOption } from './options'
 import { composeExplained } from '../handwriting/explain'
-import { blockBounds, composeLines, composeTable, moveBlock, placeBlock, placeInView, type Block } from '../handwriting/blocks'
+import { blockBounds, composeLines, composeTable, moveBlock, placeBlock, placeInView, blockObstacles, type Block } from '../handwriting/blocks'
 import { composeFigure, figureText } from '../handwriting/figure'
 import { styleFromRegion } from '../handwriting/style'
 
@@ -832,15 +832,22 @@ export function useNova(o: Options) {
       let a = fresh[k]
       if (a.type !== 'write_lines' && a.type !== 'write_table' && a.type !== 'draw_figure') continue
       if (refText && offscreen(a.anchorRegionId)) a = { ...a, title: a.title ? `${refText}: ${a.title}` : refText }
-      const block = a.type === 'draw_figure'
+      const lines = (maxW?: number) => composeLines(a.title, (a as Extract<TutorAction, { type: 'write_lines' }>).lines, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary(), (a as Extract<TutorAction, { type: 'write_lines' }>).inks, maxW)
+      let block = a.type === 'draw_figure'
         ? composeFigure(a, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary())
         : a.type === 'write_table'
         ? composeTable(a.title, a.header, a.rows, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary())
-        : composeLines(a.title, a.lines, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary(), a.inks)
+        : lines(view && view.w >= 220 ? view.w : undefined) // never wrapped narrower than a readable column (a zoomed-in view holds it instead)
       const src = sourceOf(a.anchorRegionId)
       let at: { x: number; y: number } | null
       if (view) {
-        at = placeInView(pending, block.w, block.h, view, prev ?? (seen(src) ? src : undefined), prev || lessonId ? 'below' : 'right')
+        const near = prev ?? (seen(src) ? src : undefined)
+        at = placeInView(pending, block.w, block.h, view, near, prev || lessonId ? 'below' : 'right')
+        // the free space in view is a narrower column (beside an imported sheet, between notes): wrap the lines to it
+        for (let f = 0.6; !at && a.type === 'write_lines' && view.w * f >= 220; f -= 0.15) {
+          block = lines(view.w * f)
+          at = placeInView(pending, block.w, block.h, view, near, prev || lessonId ? 'below' : 'right')
+        }
         if (!at) { held.set(a.id, { a, block }); continue }
       } else at = placeBlock(pending, block.w, block.h, src, lessonId ? 'below' : 'right')
       if (a.type === 'write_table') {
@@ -888,16 +895,25 @@ export function useNova(o: Options) {
           if (!p2 || p2.id !== ctx.pageId) return // never into another page
           let y = at.y
           const placedObjs: TutorObject[] = []
+          // the tapped spot, or the first free spot straight below it: never over the student's work or earlier notes
+          const spot = (w: number, h: number) => {
+            const pg = { ...p2, tutorObjects: [...p2.tutorObjects, ...placedObjs] }
+            const obstacles = blockObstacles(pg)
+            for (let dy = 0; dy < 3000; dy += 24) if (!obstacles.some((o) => intersects(o, { x: at.x, y: y + dy, w, h }))) return { x: at.x, y: y + dy }
+            return placeBlock(pg, w, h, { x: at.x - 60, y, w: 0, h: 0 })
+          }
           for (const { a, block } of items) {
             if (block) {
-              const strokes = moveBlock(block, at.x, y)
+              const s0 = spot(block.w, block.h)
+              const strokes = moveBlock(block, s0.x, s0.y)
               const bounds = blockBounds({ strokes, w: block.w, h: block.h })
               placedObjs.push(toObject({ id: a.id, type: 'write_ink', anchorRegionId: 'page', text: a.type === 'draw_figure' ? figureText(a) : a.type === 'write_lines' ? a.lines.join('\n') : a.type === 'write_table' ? [a.header.join(' | '), ...a.rows.map((r) => r.join(' | '))].join('\n') : '', strokes, width: contentStyle.width, purpose: 'content', verified: a.type === 'draw_figure' || (a.type === 'write_table' ? a.unverifiedCells === 0 : a.type === 'write_lines' ? a.verified.every(Boolean) : true), tone: 'nova', colors: block.colors } as TutorAction, { ...bounds, leader: false }, `${ctx.requestId}:placed`))
               y = bounds.y + bounds.h + 24
             } else {
               const { w, h } = estimateSize(a)
-              placedObjs.push(toObject(a, { x: at.x, y, w, h, leader: false }, `${ctx.requestId}:placed`))
-              y += h + 24
+              const s0 = spot(w, h)
+              placedObjs.push(toObject(a, { x: s0.x, y: s0.y, w, h, leader: false }, `${ctx.requestId}:placed`))
+              y = s0.y + h + 24
             }
           }
           opts.current.dispatch({ type: 'applyTutorBatch', pageId: p2.id, contentRevision: p2.contentRevision, batchId: `${ctx.requestId}:placed`, objects: placedObjs, turns: [] })

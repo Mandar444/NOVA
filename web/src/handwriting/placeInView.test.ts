@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { newPage } from '../notebook/doc'
 import type { Page, Rect, Stroke, TutorAction } from '../notebook/types'
-import { placeInView } from './blocks'
+import { composeLines, placeInView } from './blocks'
 import { placeBatch } from '../tutor/layout'
 
 const inside = (r: Rect, v: Rect) => r.x >= v.x && r.y >= v.y && r.x + r.w <= v.x + v.w && r.y + r.h <= v.y + v.h
@@ -44,6 +44,17 @@ describe('placement in the visible notebook area', () => {
     const view = { x: 0, y: 0, w: 400, h: 300 }
     const full = page({ strokes: [stroke(10, 10, 400, 300)] })
     expect(placeInView(full, 300, 120, view)).toBeNull()
+  })
+
+  it('a narrow (phone) view wraps long lines so the block fits instead of always asking where to write', () => {
+    const style = { height: 22, width: 2, slant: 0, seed: 3 } as unknown as Parameters<typeof composeLines>[2]
+    const line = 'The square on the hypotenuse equals the sum of the squares on the other two sides'
+    const wide = composeLines('Pythagoras', [line], style)
+    const narrow = composeLines('Pythagoras', [line], style, undefined, undefined, 330)
+    expect(wide.w).toBeGreaterThan(330)
+    expect(narrow.w).toBeLessThanOrEqual(330)
+    expect(narrow.h).toBeGreaterThan(wide.h)
+    expect(placeInView(page(), narrow.w, narrow.h, { x: 1800, y: 1500, w: 358, h: 690 })).not.toBeNull()
   })
 
   it('cards stay in view; an off-screen source does not pull them out of view', () => {
