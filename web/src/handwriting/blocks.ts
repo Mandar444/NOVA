@@ -31,13 +31,21 @@ function rule(x0: number, y0: number, x1: number, y1: number, seed: number): Pt[
   return out
 }
 
-function title(text: string, style: HandStyle, lib?: GlyphLibrary): Block | null {
+function title(text: string, style: HandStyle, lib?: GlyphLibrary, maxW?: number): Block | null {
   if (!text.trim()) return null
-  const c = compose(text, { ...style, height: style.height * 1.1, seed: style.seed + 99 }, lib)
-  const strokes = shift(c.strokes, 0, -c.top)
-  const h = c.bottom - c.top
-  strokes.push(rule(0, h + style.height * 0.18, c.width, h + style.height * 0.18, style.seed))
-  return { strokes, w: c.width, h: h + style.height * 0.3 }
+  const st = { ...style, height: style.height * 1.1, seed: style.seed + 99 }
+  // a narrow view wraps the heading too (maths-aware, like the lines), underlined once beneath it
+  const strokes: Pt[][] = []
+  let y = 0, w = 0
+  for (const part of maxW ? wrapLine(text, maxW, st, lib) : [{ text, dx: 0 }]) {
+    const c = compose(part.text, st, lib)
+    if (y) y += style.height * 0.35
+    strokes.push(...shift(c.strokes, part.dx, y - c.top))
+    y += c.bottom - c.top
+    w = Math.max(w, part.dx + c.width)
+  }
+  strokes.push(rule(0, y + style.height * 0.18, w, y + style.height * 0.18, style.seed))
+  return { strokes, w, h: y + style.height * 0.3 }
 }
 
 const OP = /^(=|\+|-|−|–|×|÷|\*|\/|<|>|≤|≥|≈|±|→|⇒)$/
@@ -116,7 +124,7 @@ export function composeLines(head: string, lines: string[], style: HandStyle, li
   const colors: string[] = []
   let y = 0
   let w = 0
-  const t = title(head, style, lib)
+  const t = title(head, style, lib, maxW)
   if (t) {
     strokes.push(...t.strokes)
     colors.push(...t.strokes.map(() => INK.black))

@@ -81,6 +81,11 @@ describe('placement in the visible notebook area', () => {
       }
       expect(parts.map((p) => p.text).join(' ')).toBe(expr) // nothing lost or reordered
     })
+    it('wraps a long heading too, so a narrow view does not reject the whole block', () => {
+      const head = 'Solving the quadratic x^2 - 5x + 6 = 0 by factorising'
+      expect(composeLines(head, ['x = 2 or x = 3'], style).w).toBeGreaterThan(330)
+      expect(composeLines(head, ['x = 2 or x = 3'], style, undefined, undefined, 330).w).toBeLessThanOrEqual(330)
+    })
     it('keeps an expression with no break point intact (wider than the column: placement falls back), never shrunk', () => {
       const tight = '2x+3=7,x=2,check:2(2)+3=7'
       const parts = wrapLine(tight, 60, style)
