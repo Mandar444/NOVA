@@ -399,3 +399,8 @@ Earlier on 62c1cb3 the same A/B passed by measurement but the screenshots showed
 Known limits: breaks may still fall between clauses of a long mixed line ("→ x = −5 or / x = 3"); tables and figures do not wrap; desktop suite not re-run (only the visible-area measure gained toasts).
 UNRUN: real phone hardware and real on-screen keyboard (keyboard path covered only by the injected visualViewport check on 6e11506).
 Tests: web 120; typecheck clean; server unchanged (309).
+
+## Solve writes where the student is looking — 3aa242f (2026-11-27, local only, NOT deployed; live is still 6321316)
+Found from user testing: Full solution on a handwritten line used the old placer (right of an imported sheet, or the first free band anywhere on the page, no notice). Now: under the line if visible, else free space in view (placeInView); old spot only as a fallback, with the toast + Show on page.
+Browser (qa/solve_view.cjs, desktop 1440×900, panned far, 144 %, two lines of student work under the problem): steps + "why" notes placed in view right of the problem, student lines not covered (only NOVA's teaching arrow crosses the line, by design), view unchanged. Handwriting reading timed out at the provider (28–30 s, every request that day); the run used NOVA's local reading. User tested at http://127.0.0.1:5190/ and confirmed it works as expected.
+Tests: web 120; typecheck clean.
