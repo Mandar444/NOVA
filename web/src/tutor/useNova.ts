@@ -366,6 +366,11 @@ export function useNova(o: Options) {
       let strokes: [number, number][][]
       let colors: string[] | undefined
       let notesObj: TutorObject | undefined
+      // where the student is looking now: under their line if it is in view, else anywhere free in view;
+      // only if nothing fits there does it go to the old spot (and the toast + reveal then show where it went)
+      const view = opts.current.visibleArea?.() ?? null
+      const near = view && intersects(cur.bounds, view) ? cur.bounds : undefined
+      const spot = (w: number, h: number) => (view ? placeInView(others, w, h, view, near, 'below') : null) ?? placeBlock(others, w, h, cur.bounds, 'below')
       if (res.moves?.some(Boolean) || res.notes?.some((n) => n && n !== 'answer')) {
         // beginner view: what crossed "=" is red, with an arrow from where it was to where it went, and why
         const st = { ...style, height: style.height * 0.85 }
@@ -377,7 +382,7 @@ export function useNova(o: Options) {
         const gap = style.height * 0.6 // room for the first arrow under the student's line
         const narrow = window.innerWidth < 700 ? window.innerWidth - 90 : undefined // phone: keep the notes on screen
         const probe = composeExplained(res.steps, notes, moves, { text: '', bounds: src.bounds }, { x: 0, y: 0 }, st, getLibrary(), narrow) // size only: no arrow back to the line
-        const pos = placeBlock(others, probe.bounds.w, probe.bounds.h + gap, cur.bounds, 'below')
+        const pos = spot(probe.bounds.w, probe.bounds.h + gap)
         const out = composeExplained(res.steps, notes, moves, src, { x: pos.x, y: pos.y + gap }, st, getLibrary(), narrow)
         strokes = out.strokes
         colors = out.colors
@@ -391,7 +396,7 @@ export function useNova(o: Options) {
         }
       } else {
         const block = composeLines('', res.steps, { ...style, height: style.height * 0.85 }, getLibrary())
-        const pos = placeBlock(others, block.w, block.h, cur.bounds, 'below')
+        const pos = spot(block.w, block.h)
         strokes = moveBlock(block, pos.x, pos.y)
       }
       const obj: TutorObject = {
@@ -401,6 +406,7 @@ export function useNova(o: Options) {
         caption: res.message ?? undefined,
       }
       opts.current.dispatch({ type: 'applyTutorBatch', pageId: now.id, contentRevision: now.contentRevision, batchId: id, objects: notesObj ? [obj, notesObj] : [obj], turns: [], regionScoped: true })
+      opts.current.onBatchApplied(notesObj ? 2 : 1, id) // Undo, and if it is not fully in view: "continues…" + Show on page
       return true
     }
     const mark = res.kind === 'mark'
