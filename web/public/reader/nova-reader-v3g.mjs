@@ -97,9 +97,9 @@ export function readLine(model, strokes, answers = {}, cfg = {}) {
   res.tokens.forEach((t, i) => {
     if (t.resolvedBy === 'student') return
     if ((t.label === '×' || t.label === 'x') && t.pCross >= conf) {
-      const prev = res.tokens[i - 1], next = res.tokens[i + 1]
-      const numL = prev && (DIGITS.includes(prev.label) || prev.label === ')'), numR = next && (DIGITS.includes(next.label) || next.label === '(')
-      if (numL && numR) { t.label = '×'; t.resolvedBy = 'context: between two numbers'; t.p = t.pCross } else t.crossAmbiguous = true
+      // A cross between digits can still be the student's variable x. Arithmetic plausibility must
+      // never rewrite the literal prediction. Only an explicit student choice settles this pair.
+      t.crossAmbiguous = true
     }
   })
   for (const [i, t] of res.tokens.entries()) {

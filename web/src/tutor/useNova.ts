@@ -12,6 +12,7 @@ import { BudgetError, RecognitionScheduler, type HelpBudget, type ReadPhase } fr
 import { speak, stopSpeaking, voiceRepliesOn } from '../voice/speech'
 import { trace } from './trace'
 import { readLocally, localReaderEnabled, warmLocalReader, engineText, type LocalResult, type LocalAnswers } from '../recognition/localReader'
+import { canOfferLocalReading, cloudReadingReview } from '../recognition/readingSafety'
 import { ApiFailure, INTERACTIVE_DEADLINE_MS, TEACHING_DEADLINE_MS, api, type Clarification, type RequestContext, type TutorPayload, type TutorResult } from './api'
 import { estimateSize, placeBatch } from './layout'
 import { getLibrary } from '../handwriting/library'
@@ -134,6 +135,7 @@ export function useNova(o: Options) {
   const [localPending, setLocalPending] = useState<Record<string, { sourceHash: string; read: LocalResult; answers: LocalAnswers }>>({})
   const localRef = useRef(localPending)
   localRef.current = localPending
+  const localAnswerSeq = useRef(new Map<string, number>())
   useEffect(() => { warmLocalReader() }, [])
   const [status, setStatus] = useState<TutorStatus>({ state: 'idle' })
   const opts = useRef(o)
@@ -182,7 +184,7 @@ export function useNova(o: Options) {
     if (automatic) void react(regionId, sourceHash)
   }
 
-  const readRegion = useCallback(async (regionId: string, changedAt: number = Date.now(), budget?: HelpBudget) => {
+  const readRegion = useCallback(async (regionId: string, changedAt: number = Date.now(), budget?: HelpBudget, automatic = true) => {
     const p = page()
     const region = p?.regions.find((r) => r.id === regionId)
     if (!p || !region) return
@@ -193,7 +195,8 @@ export function useNova(o: Options) {
       opts.current.dispatch({ type: 'setReading', pageId: p.id, regionId, reading: { rawText: opt, alternatives: [], needsClarification: false, status: 'expression', state: 'accepted', acceptedText: opt, sourceHash: region.sourceHash, interpretationRevision: 1, model: 'option-circle' } })
       return
     }
-    if (isTinyRegion(p, region)) {
+    // Automatic reading ignores specks, but an explicit Read/Help action means the student selected this ink.
+    if (automatic && isTinyRegion(p, region)) {
       opts.current.dispatch({ type: 'setReading', pageId: p.id, regionId, reading: { rawText: '', alternatives: [], needsClarification: false, status: 'none', state: 'readback_ready', sourceHash: region.sourceHash, interpretationRevision: 0 } })
       return
     }
@@ -258,21 +261,20 @@ export function useNova(o: Options) {
       // the student already confirmed or corrected this line while the cloud was reading: that answer stands
       const settled = now.readings[regionId]
       if (settled?.state === 'accepted' && settled.sourceHash === ctx.sourceHash && (settled.interpretationRevision ?? 0) > ctx.interpretationRevision) { trace(key, 'stale-drop'); return }
-      // two independent reads agreed: accept it (the student can still Edit); disagreement asks the student
-      // cross-check with NOVA's own read: a small mark it saw clearly (decimal point, comma) that the cloud reading lacks
-      // → don't act on it automatically; show the cloud reading for the student to confirm or edit (never rewritten here)
+      // Cloud confidence cannot settle an unanswered local symbol question. Ask the student about confusable
+      // readings or lost punctuation; never rewrite either transcription from what would make the maths work.
       const lp0 = localRef.current[regionId]
-      const marksMissing = (!!lp0 && lp0.sourceHash === region.sourceHash && ['.', ','].some((m) =>
-        lp0.read.tokens.filter((t) => t.label === m && t.p >= 0.5).length > (res.rawText.split(m).length - 1)))
-        || /(^|[^\d.])0\d/.test(res.rawText) // "05": a lost decimal point is likelier than a written leading zero — ask
-      if (marksMissing) trace(key, 'cross-check', { local: lp0!.read.literal, cloud: res.rawText })
-      const clear = !res.needsClarification && res.status !== 'none' && !!res.rawText && !marksMissing
+      const local = lp0?.sourceHash === region.sourceHash ? lp0.read : undefined
+      const review = cloudReadingReview(local, res.rawText)
+      if (review.required) trace(key, 'cross-check', { local: local?.literal ?? '', cloud: res.rawText, reason: review.reasons.join('; ') })
+      const needsClarification = res.needsClarification || review.required
+      const clear = !needsClarification && res.status !== 'none' && !!res.rawText
       const reading: Reading = {
         rawText: res.rawText,
-        alternatives: res.alternatives,
-        needsClarification: res.needsClarification,
+        alternatives: [...new Set([...res.alternatives, ...(review.required && review.alternative ? [review.alternative] : [])])].filter((s) => s !== res.rawText),
+        needsClarification,
         status: res.status,
-        state: res.needsClarification ? 'needs_clarification' : clear ? 'accepted' : 'readback_ready',
+        state: needsClarification ? 'needs_clarification' : clear ? 'accepted' : 'readback_ready',
         acceptedText: clear ? res.rawText : undefined,
         sourceHash: ctx.sourceHash,
         interpretationRevision: ctx.interpretationRevision + (clear ? 1 : 0),
@@ -280,13 +282,13 @@ export function useNova(o: Options) {
         latencyMs: res.latencyMs,
       }
       opts.current.dispatch({ type: 'setReading', pageId: ctx.pageId, regionId, reading })
-      setLocalPending((prev) => { if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
+      if (!review.required) setLocalPending((prev) => { if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
       if (clear) void react(regionId, ctx.sourceHash)
     } catch (e) {
       // the cloud could not read it (busy, timeout, offline, malformed): keep the work usable — NOVA's own reading becomes
       // an editable suggestion; the error and Retry still show
       const lp = localRef.current[regionId]
-      if (lp && lp.sourceHash === region.sourceHash && lp.read.literal && (e as ApiFailure)?.code !== 'CANCELLED') {
+      if (lp && lp.sourceHash === region.sourceHash && canOfferLocalReading(lp.read) && (e as ApiFailure)?.code !== 'CANCELLED') {
         opts.current.dispatch({ type: 'setReading', pageId: ctx.pageId, regionId, reading: { rawText: lp.read.literal, alternatives: [], needsClarification: false, status: 'expression', state: 'readback_ready', sourceHash: region.sourceHash, interpretationRevision: ctx.interpretationRevision, model: 'local-v3g (suggestion; cloud unavailable)' } })
       }
       throw e
@@ -433,7 +435,7 @@ export function useNova(o: Options) {
   const scheduler = useMemo(
     () =>
       new RecognitionScheduler({
-        run: (id, _auto, changedAt, budget) => readRegion(id, changedAt, budget),
+        run: (id, auto, changedAt, budget) => readRegion(id, changedAt, budget, auto),
         cancel: (id) => readCtl.current.get(id)?.abort(new DOMException('replaced', 'AbortError')),
         isFresh: (id) => {
           const pg = page()
@@ -1059,13 +1061,25 @@ export function useNova(o: Options) {
     const lp = localRef.current[regionId]
     const p = page(), region = p?.regions.find((r) => r.id === regionId)
     if (!lp || !p || !region || region.sourceHash !== lp.sourceHash) return
+    const generation = (localAnswerSeq.current.get(regionId) ?? 0) + 1
+    localAnswerSeq.current.set(regionId, generation)
+    const interpretation = p.readings[regionId]?.interpretationRevision ?? 0
     const answers: LocalAnswers = { labels: { ...(lp.answers.labels ?? {}) }, oneNumber: [...(lp.answers.oneNumber ?? [])], twoNumbers: [...(lp.answers.twoNumbers ?? [])] }
     if (q.question.startsWith('Is this one number')) (choice === q.options[0] ? answers.oneNumber! : answers.twoNumbers!).push(q.index)
     else answers.labels![q.index] = choice
     const strokes = region.sourceStrokeIds.map((id) => p.strokes.find((s) => s.id === id)?.points).filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
     const lr = await readLocally(strokes, answers).catch(() => null)
     if (!lr) return
+    const now = page(), current = now?.regions.find((r) => r.id === regionId)
+    if (!now || now.id !== p.id || !current || current.sourceHash !== lp.sourceHash || localAnswerSeq.current.get(regionId) !== generation ||
+      (now.readings[regionId]?.interpretationRevision ?? 0) > interpretation) return
     if (lr.result.status === 'clarify') { setLocalPending((prev) => ({ ...prev, [regionId]: { sourceHash: lp.sourceHash, read: lr.result, answers } })); return }
+    // "Something else" is not a transcription. In particular, an integral is outside the small model's vocabulary:
+    // keep BharatCode reading the original ink instead of cancelling it and offering a □ for confirmation.
+    if (!canOfferLocalReading(lr.result)) {
+      setLocalPending((prev) => ({ ...prev, [regionId]: { sourceHash: lp.sourceHash, read: lr.result, answers } }))
+      return
+    }
     readCtl.current.get(regionId)?.abort(new DOMException('answered by the student', 'AbortError')) // no longer needed
     setLocalPending((prev) => { const n = { ...prev }; delete n[regionId]; return n })
     acceptLocal(p.id, regionId, lp.sourceHash, lr.result.literal, 'local-v3g + student', false)
@@ -1086,7 +1100,7 @@ export function useNova(o: Options) {
   const useLocal = useCallback((regionId: string) => {
     const lp = localRef.current[regionId]
     const p = page(), region = p?.regions.find((r) => r.id === regionId)
-    if (!lp || !p || !region || region.sourceHash !== lp.sourceHash || !lp.read.literal) return
+    if (!lp || !p || !region || region.sourceHash !== lp.sourceHash || !canOfferLocalReading(lp.read)) return
     readCtl.current.get(regionId)?.abort(new DOMException('confirmed by the student', 'AbortError'))
     setLocalPending((prev) => { const n = { ...prev }; delete n[regionId]; return n })
     trace(`${regionId}:${region.sourceHash}`, 'local', { status: 'confirmed', reliable: true, gate: 'student confirmed', text: lp.read.literal })

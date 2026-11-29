@@ -1,6 +1,7 @@
 // Screen-space readback labels ("I read …") and the anchored region menu.
 
 import type { LocalResult } from '../recognition/localReader'
+import { canOfferLocalReading } from '../recognition/readingSafety'
 import { useEffect, useState } from 'react'
 import type { View } from '../notebook/ink'
 import { isLargeStroke, isTinyRegion, readingText } from '../notebook/doc'
@@ -110,7 +111,7 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
           ) : null
           // NOVA's own reading was complete but not sure enough to act on alone (e.g. one symbol at 0.80): show it at once,
           // so the student can confirm it instead of waiting for the cloud; it is never acted on without that confirmation
-          const localGuess = lp && !localQs && lp.literal && ['answer', 'checked', 'expression', 'number'].includes(lp.status) ? (
+          const localGuess = lp && !localQs && canOfferLocalReading(lp) && ['answer', 'checked', 'expression', 'number'].includes(lp.status) ? (
             <div className="rb-local" data-testid="local-suggestion">
               <span className="muted">NOVA's own reading (not sure): <span className="mono">{lp.literal}</span></span>
               <span className="rb-q">
@@ -124,7 +125,7 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
             return (
               <div className="readback failed">
                 {phase.error && /busy|took too long|read this line in|time/i.test(phase.error) ? phase.error : phase.error && /could not reach|cannot reach/i.test(phase.error) ? "Couldn't reach the reading service. Your ink is safe." : "Couldn't read this line."} <button className="link" onClick={() => onRetry(region.id)}>Retry</button>{onTypeIt && <button className="link" data-testid="type-it" onClick={() => onTypeIt(region.id)}>Type it</button>}
-                {reading?.state === 'readback_ready' && reading.rawText && <span> · NOVA's own reading: <span className="mono">{reading.rawText}</span> <button className="link strong" onClick={() => onAccept(region.id, reading.rawText)}>Use it</button> <button className="link" onClick={() => setEditing({ id: region.id, text: reading.rawText })}>Edit</button></span>}
+                {reading?.state === 'readback_ready' && reading.rawText && <span> · NOVA's own reading: <span className="mono">{reading.rawText}</span> {!/[□�]/u.test(reading.rawText) && (!lp || canOfferLocalReading(lp)) && <button className="link strong" onClick={() => onAccept(region.id, reading.rawText)}>Use it</button>} <button className="link" onClick={() => setEditing({ id: region.id, text: reading.rawText })}>Edit</button></span>}
                 {localQs}
               </div>
             )
@@ -181,6 +182,7 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
                   <button key={alt} className="chip mono" onClick={() => onAccept(region.id, alt)}>{alt}</button>
                 ))}
                 <button className="link" onClick={() => setEditing({ id: region.id, text: reading.rawText })}>Other</button>
+                {localQs}
               </div>
             )
           }

@@ -52,11 +52,19 @@ Hard rules:
 How handwritten symbols look (use stroke shapes, not expectations):
 - "=" is two short parallel horizontal strokes; it may be written slightly raised, tilted or small. "-" is ONE short stroke.
 - "+" is two crossing strokes (vertical + horizontal). "t" has a curled bottom; in maths lines it is almost always "+".
-- "x" (the variable) is two crossing diagonal strokes or two back-to-back curves. A small "x" or "×" placed between two numbers
-  usually means multiply: write it as "*" ONLY if it is clearly a multiplication sign between numbers; otherwise write x.
+- "x" (the variable) can be two crossing diagonal strokes or two back-to-back curves. "×" is a multiplication cross.
+  Their shapes can be identical: neighbouring numbers alone do NOT establish which was written. Never silently turn x
+  into multiplication to make a valid sum. If the ink does not distinguish them, keep the literal best reading, set
+  needsClarification true and include the other COMPLETE reading in alternatives (x versus *).
+- A handwritten "1" may lean and have no top hook or bottom foot; a "/" may be steep. Do not decide from tilt alone
+  or from which interpretation would make nicer maths. Preserve a genuine division slash. When the stroke is ambiguous,
+  ask with complete alternatives containing 1 and / instead of confidently changing one into the other.
 - A small digit/letter written raised to the upper right of a symbol is a power: write "^" (x² -> x^2, 2³ -> 2^3).
 - A horizontal bar with something above and below is a fraction: write (top)/(bottom).
-- Integral sign ∫: a number/letter written ABOVE or at the TOP of the sign is the UPPER limit, one written BELOW or at the
+- Integral sign ∫ is a tall curved stroke, often with hooked ends; finger writing may make it uneven. Read it as ∫ when
+  that shape is visible, not as 1, / or an unknown mark merely because it is narrow. If the shape is genuinely unclear,
+  keep the uncertainty and offer complete alternatives; never insert a missing integral sign from mathematical context.
+  A number/letter written ABOVE or at the TOP of the sign is the UPPER limit, one written BELOW or at the
   BOTTOM is the LOWER limit (0 is a valid limit). Write them as ∫_lower^upper, e.g. "∫_0^2 x^2 dx", "∫_1^12 t dt".
   A number written to the LEFT of the sign, on the same baseline as the rest of the line, is a coefficient: "3 ∫ x^2 dx".
   Keep both when both are written ("3 ∫_0^2 x^2 dx"). Never move a limit to the front of the line, never drop one, and

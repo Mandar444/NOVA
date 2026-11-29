@@ -5,6 +5,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { normRect, simplify, strokeHit } from './geometry'
 import { drawPaper, drawStroke, toPage, type View } from './ink'
 import type { Page, Point, Rect, Tool } from './types'
+import { surfaceTarget } from './surfaceInput'
 
 export const MIN_SCALE = 0.2
 export const MAX_SCALE = 4
@@ -33,7 +34,7 @@ interface Props {
 type Gesture =
   | { kind: 'draw'; pointerId: number; points: Point[] }
   // pen-down on a NOVA chip/button lying in the writing area: a tap clicks it, a drag becomes ink
-  | { kind: 'tap-or-draw'; pointerId: number; x: number; y: number; start: Point }
+  | { kind: 'tap-or-draw'; pointerId: number; x: number; y: number; start: Point; target: Element }
   | { kind: 'erase'; pointerId: number; ids: Set<string> }
   | { kind: 'select'; pointerId: number; start: Point; path: Point[] }
   | { kind: 'pan'; pointerId: number; lastX: number; lastY: number }
@@ -68,6 +69,7 @@ export function Workspace(p: Props) {
   const gesture = useRef<Gesture | null>(null)
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>())
   const erasing = useRef(new Set<string>())
+  const suppressClick = useRef<{ target: Element; expires: number } | null>(null)
   const props = useRef(p)
   props.current = p
 
@@ -147,8 +149,41 @@ export function Workspace(p: Props) {
     return { x: e.clientX - r.left, y: e.clientY - r.top }
   }
 
+  const capture = (id: number) => {
+    // Overlay nodes can disappear while NOVA updates a readback. The workspace does not.
+    try { hostRef.current?.setPointerCapture?.(id) } catch { /* pointer already cancelled */ }
+  }
+  const release = (id: number) => {
+    const host = hostRef.current
+    try { if (host?.hasPointerCapture?.(id)) host.releasePointerCapture(id) } catch { /* already released */ }
+  }
+
+  useEffect(() => {
+    const host = hostRef.current!
+    // Safari's selection/callout is separate from scrolling. Keep the fallback local
+    // and non-passive; inputs and intentional control taps retain their native behaviour.
+    const preventSurfaceDefault = (e: Event) => {
+      const kind = surfaceTarget(e.target)
+      if (kind === 'surface' || (kind === 'tap-or-draw' && (e.type === 'selectstart' || (e.type === 'touchmove' && gesture.current?.kind === 'draw')))) {
+        if (e.cancelable) e.preventDefault()
+      }
+    }
+    host.addEventListener('touchstart', preventSurfaceDefault, { passive: false })
+    host.addEventListener('touchmove', preventSurfaceDefault, { passive: false })
+    host.addEventListener('selectstart', preventSurfaceDefault)
+    return () => {
+      host.removeEventListener('touchstart', preventSurfaceDefault)
+      host.removeEventListener('touchmove', preventSurfaceDefault)
+      host.removeEventListener('selectstart', preventSurfaceDefault)
+      if (gesture.current?.kind === 'draw' || gesture.current?.kind === 'erase') props.current.onPenUp()
+      gesture.current = null
+      pointers.current.clear()
+    }
+  }, [])
+
   const startPinch = () => {
-    const ids = [...pointers.current.keys()].slice(0, 2) as [number, number]
+    const ids = [...pointers.current.entries()].filter(([, p]) => p.type === 'touch').slice(0, 2).map(([id]) => id) as [number, number]
+    if (ids.length !== 2) return
     const a = pointers.current.get(ids[0])!, b = pointers.current.get(ids[1])!
     if (gesture.current?.kind === 'draw') clearLive() // discard the uncommitted stroke
     if (gesture.current?.kind === 'erase') {
@@ -157,31 +192,44 @@ export function Workspace(p: Props) {
     }
     // a second finger (or the palm) turned writing into a pinch: the pen is up now, or NOVA would wait for it forever
     if (gesture.current?.kind === 'draw' || gesture.current?.kind === 'erase') props.current.onPenUp()
+    clearLive()
+    for (const id of ids) capture(id)
     gesture.current = { kind: 'pinch', ids, d0: Math.hypot(a.x - b.x, a.y - b.y) || 1, mid0: { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, view0: props.current.view }
   }
 
   const onPointerDown = (e: React.PointerEvent) => {
     if (e.button !== 0 && e.pointerType === 'mouse') return
+    const kind = surfaceTarget(e.target)
+    if (kind === 'native') return
+    if (!pointers.current.size) suppressClick.current = null
     const pt = local(e)
     pointers.current.set(e.pointerId, { ...pt, type: e.pointerType })
-    ;(e.target as Element).setPointerCapture?.(e.pointerId)
     const { tool, stylusOnly, view } = props.current
     if (e.pointerType === 'pen') props.current.onPenDetected()
     const touches = [...pointers.current.values()].filter((v) => v.type === 'touch').length
-    if (e.pointerType === 'touch' && touches >= 2) return startPinch()
+    if (e.pointerType === 'touch' && touches >= 2) { e.preventDefault(); return startPinch() }
     if (gesture.current) return
     const pagePt = toPage(view, pt.x, pt.y)
     const touchPans = e.pointerType === 'touch' && stylusOnly
     if (tool === 'pan' || touchPans) {
+      e.preventDefault()
+      capture(e.pointerId)
       gesture.current = { kind: 'pan', pointerId: e.pointerId, lastX: pt.x, lastY: pt.y }
       return
     }
     // NOVA's labels never block writing: plain label areas take ink at once; their buttons wait to see tap vs stroke
-    const overlay = (e.target as Element).closest?.('[data-pass-ink]')
-    if (overlay && (e.target as Element).closest('button, a, [role=button]')) {
-      if (tool === 'pen') gesture.current = { kind: 'tap-or-draw', pointerId: e.pointerId, x: pt.x, y: pt.y, start: { ...pagePt, pressure: e.pointerType === 'pen' ? e.pressure : undefined } }
+    if (kind === 'tap-or-draw') {
+      // Keep a tap on its control, while still receiving mouse-up outside the surface.
+      // Once movement becomes ink, transfer capture to the stable workspace.
+      if (tool === 'pen') {
+        const target = (e.target as Element).closest('button, a, summary, label, [role=button]')!
+        gesture.current = { kind: 'tap-or-draw', pointerId: e.pointerId, x: pt.x, y: pt.y, start: { ...pagePt, pressure: e.pointerType === 'pen' ? e.pressure : undefined }, target }
+        try { target.setPointerCapture?.(e.pointerId) } catch { /* pointer already cancelled */ }
+      }
       return
     }
+    e.preventDefault()
+    capture(e.pointerId)
     if (tool === 'pen') {
       props.current.onPenDown()
       gesture.current = { kind: 'draw', pointerId: e.pointerId, points: [{ ...pagePt, pressure: e.pointerType === 'pen' ? e.pressure : undefined }] }
@@ -221,13 +269,13 @@ export function Workspace(p: Props) {
     if (g.kind === 'tap-or-draw') {
       if (g.pointerId !== e.pointerId || Math.hypot(pt.x - g.x, pt.y - g.y) < 6) return
       // it is writing: start the stroke where the pen went down, and swallow the click the button would get at pen-up
-      const kill = (ev: Event) => { ev.stopPropagation(); ev.preventDefault() }
-      window.addEventListener('click', kill, { capture: true, once: true })
-      setTimeout(() => window.removeEventListener('click', kill, { capture: true }), 60_000)
-      props.current.onPenDown()
+      suppressClick.current = { target: g.target, expires: Infinity }
       g = gesture.current = { kind: 'draw', pointerId: e.pointerId, points: [g.start] }
+      props.current.onPenDown()
+      capture(e.pointerId)
       drawStroke(liveCtx(), { points: g.points, colour: props.current.colour, width: props.current.width })
     }
+    e.preventDefault()
     if (g.kind === 'pinch') {
       const a = pointers.current.get(g.ids[0]), b = pointers.current.get(g.ids[1])
       if (!a || !b) return
@@ -293,20 +341,40 @@ export function Workspace(p: Props) {
   }
 
   const finish = (e: React.PointerEvent, cancelled: boolean) => {
+    // Losing a pending control capture cancels that tap. A child's capture loss
+    // during transfer to the host must not cancel the now-active drawing gesture.
+    const pending = gesture.current
+    if (e.type === 'lostpointercapture' && e.target !== hostRef.current &&
+      !(pending?.kind === 'tap-or-draw' && pending.pointerId === e.pointerId && pending.target === e.target)) return
     pointers.current.delete(e.pointerId)
     const g = gesture.current
     if (!g) return
-    if (g.kind === 'tap-or-draw') { gesture.current = null; return } // a tap: the button's own click runs
+    if (g.kind === 'tap-or-draw') {
+      if (g.pointerId === e.pointerId) {
+        gesture.current = null
+        try { if (g.target.hasPointerCapture?.(e.pointerId)) g.target.releasePointerCapture(e.pointerId) } catch { /* already released */ }
+      }
+      return // a tap: the button's own click runs
+    }
     if (g.kind === 'pinch') {
       if (pointers.current.size === 0) gesture.current = null
       else if (!g.ids.includes(e.pointerId)) return
       else gesture.current = null
+      release(e.pointerId)
       return
     }
     if (g.pointerId !== e.pointerId) return
     gesture.current = null
+    if (suppressClick.current) suppressClick.current.expires = Date.now() + 600
+    release(e.pointerId)
     if (g.kind === 'draw') {
-      if (!cancelled && g.points.length) props.current.onCommitStroke(simplify(g.points))
+      if (!cancelled && g.points.length) {
+        // A fast finger stroke may have no move at its final position.
+        const pt = local(e), end = toPage(props.current.view, pt.x, pt.y)
+        const last = g.points[g.points.length - 1]
+        if (end.x !== last.x || end.y !== last.y) g.points.push({ ...end, pressure: last.pressure })
+        props.current.onCommitStroke(simplify(g.points))
+      }
       else clearLive()
       props.current.onPenUp()
     } else if (g.kind === 'erase') {
@@ -357,7 +425,17 @@ export function Workspace(p: Props) {
       onPointerMove={onPointerMove}
       onPointerUp={(e) => finish(e, false)}
       onPointerCancel={(e) => finish(e, true)}
-      onContextMenu={(e) => e.preventDefault()}
+      onLostPointerCapture={(e) => finish(e, true)}
+      onContextMenu={(e) => { if (surfaceTarget(e.target) !== 'native') e.preventDefault() }}
+      onClickCapture={(e) => {
+        const pending = suppressClick.current
+        if (!pending || Date.now() > pending.expires) { suppressClick.current = null; return }
+        if (e.detail > 0 && (e.target === hostRef.current || pending.target.contains(e.target as Node))) {
+          suppressClick.current = null
+          e.preventDefault()
+          e.stopPropagation()
+        }
+      }}
       data-testid="workspace"
     >
       <canvas ref={paperRef} className="layer" />
