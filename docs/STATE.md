@@ -404,3 +404,8 @@ Tests: web 120; typecheck clean; server unchanged (309).
 Found from user testing: Full solution on a handwritten line used the old placer (right of an imported sheet, or the first free band anywhere on the page, no notice). Now: under the line if visible, else free space in view (placeInView); old spot only as a fallback, with the toast + Show on page.
 Browser (qa/solve_view.cjs, desktop 1440×900, panned far, 144 %, two lines of student work under the problem): steps + "why" notes placed in view right of the problem, student lines not covered (only NOVA's teaching arrow crosses the line, by design), view unchanged. Handwriting reading timed out at the provider (28–30 s, every request that day); the run used NOVA's local reading. User tested at http://127.0.0.1:5190/ and confirmed it works as expected.
 Tests: web 120; typecheck clean.
+
+## iPad finger input + recognition safeguards — 5fa2a14 (2026-11-29, local only, NOT deployed; live is still 6321316)
+Applied NOVA_iPad_input_recognition.patch (based on 1d0ff46; `git apply --check` clean). Details and the real-iPad checklist: docs/IPAD_SAFARI_FIX.md.
+Checks (one worker): touched web tests 35/35 (Workspace touch, readingSafety, recognition handoff, placement); reader guards 5/5; typecheck clean; build OK (existing chunk-size warning); server prompt compiles; local backend 8011 restarted on it, http://127.0.0.1:5190/ serves this build.
+Not verified: real iPad Safari / Apple Pencil / finger samples; live BharatCode vision with the new prompt; full web suite and server suite not re-run. ∫ is still read only by BharatCode (not a local-model class). Ambiguous x/× and 1-/ now ask more often.
