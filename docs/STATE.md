@@ -409,3 +409,8 @@ Tests: web 120; typecheck clean.
 Applied NOVA_iPad_input_recognition.patch (based on 1d0ff46; `git apply --check` clean). Details and the real-iPad checklist: docs/IPAD_SAFARI_FIX.md.
 Checks (one worker): touched web tests 35/35 (Workspace touch, readingSafety, recognition handoff, placement); reader guards 5/5; typecheck clean; build OK (existing chunk-size warning); server prompt compiles; local backend 8011 restarted on it, http://127.0.0.1:5190/ serves this build.
 Not verified: real iPad Safari / Apple Pencil / finger samples; live BharatCode vision with the new prompt; full web suite and server suite not re-run. ∫ is still read only by BharatCode (not a local-model class). Ambiguous x/× and 1-/ now ask more often.
+
+## DEPLOYED (2026-11-29) — https://nova-roan-eta.vercel.app at 3756757
+- GitHub main fast-forwarded 6321316 → 3756757 (21 commits: lesson checks/diagram truth/instant verdicts, placement in view + wrapping + tall replies + Solve placement, iPad input/recognition patch). Vercel served bundle index-BgbZoh46.js (same as the locally tested build) ~30 s after the push.
+- Before push (one worker): web 144/144, server 309/309. Live smoke: page 200, /api/v1/health ok, patched reader module and new placement UI present in the served assets. No live handwriting/model run after deploy.
+- Rollback: push 6321316 back to main, or redeploy it from the Vercel dashboard.
