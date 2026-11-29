@@ -42,13 +42,14 @@ function screenRect(view: View, r: Region['bounds']) {
   return { x: view.tx + r.x * view.scale, y: view.ty + r.y * view.scale, w: r.w * view.scale, h: r.h * view.scale }
 }
 
-function Waiting({ since, onStop, children }: { since?: number; onStop?: () => void; children?: React.ReactNode }) {
+function Waiting({ since, onStop, onTypeIt, children }: { since?: number; onStop?: () => void; onTypeIt?: () => void; children?: React.ReactNode }) {
   const [now, setNow] = useState(Date.now())
   useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t) }, [])
   const secs = since ? Math.round((now - since) / 1000) : 0
   return (
     <div className="readback pending" data-testid="reading-pending">
-      {secs >= 8 ? <>Still reading ({secs} s) — keep writing, correct it below, or <button className="link" onClick={onStop}>Stop</button></> : 'Reading…'}
+      {secs >= 20 ? <>Still reading ({secs} s) — the reading service is slow right now. Keep writing, {onTypeIt && <><button className="link strong" data-testid="type-it-waiting" onClick={onTypeIt}>type it</button> instead, </>}or <button className="link" onClick={onStop}>Stop</button></>
+        : secs >= 8 ? <>Still reading ({secs} s) — keep writing, {onTypeIt && <><button className="link" data-testid="type-it-waiting" onClick={onTypeIt}>type it</button>, </>}or <button className="link" onClick={onStop}>Stop</button></> : 'Reading…'}
       {children}
     </div>
   )
@@ -70,7 +71,9 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
       {page.regions.map((region) => {
         const s = screenRect(view, region.bounds)
         const reading = page.readings[region.id]
-        const phase = phases[region.id]
+        // a failed read is over once the student confirmed this ink's reading: its error never covers NOVA's answer
+        const confirmed = reading?.state === 'accepted' && reading.sourceHash === region.sourceHash
+        const phase = confirmed && phases[region.id]?.phase === 'failed' ? undefined : phases[region.id]
         const isProblem = page.problemRegionId === region.id
         const selected = selectedRegionId === region.id
         const top = s.y + s.h + 4
@@ -120,7 +123,7 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
               </span>
             </div>
           ) : null
-          if (phase?.phase === 'recognizing') return <Waiting since={phases[region.id]?.since} onStop={onStop}>{localQs ?? localGuess}</Waiting>
+          if (phase?.phase === 'recognizing') return <Waiting since={phases[region.id]?.since} onStop={onStop} onTypeIt={onTypeIt ? () => onTypeIt(region.id) : undefined}>{localQs ?? localGuess}</Waiting>
           if (phase?.phase === 'failed')
             return (
               <div className="readback failed">

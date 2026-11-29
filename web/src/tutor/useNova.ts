@@ -152,6 +152,9 @@ export function useNova(o: Options) {
   clarifyRef.current = clarifies
   const dropClarify = (regionId?: string) => setClarifies((prev) => { if (!regionId) return {}; if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
   const solveSeq = useRef(0) // one Full-solution flow at a time: a newer request makes an older one stop before it asks
+  // Full solution was asked for, but the reading needed the student's confirmation first: solve as soon as they confirm
+  const solveAfterConfirm = useRef(new Set<string>())
+  const solveRef = useRef<(regionId: string) => void>(() => undefined)
   const helpCtl = useRef<AbortController | null>(null) // the help request in progress: Stop / a newer request aborts it
   /** One budget per help request: an absolute deadline and a cancellation signal for every stage. */
   const newBudget = (): HelpBudget => {
@@ -304,7 +307,10 @@ export function useNova(o: Options) {
     await waitFor(() => page()?.readings[regionId]?.sourceHash === sourceHash && (expectText === undefined || readingText(page()?.readings[regionId]) === expectText))
     const p = page()
     const region = p?.regions.find((r) => r.id === regionId)
-    const text = readingText(p?.readings[regionId])
+    // only a CONFIRMED reading is ever marked or answered: an unconfirmed suggestion (e.g. NOVA's own reading after the
+    // reading service timed out, with "× or x?" still open) must never produce a ✓ / ✗
+    const rd = p?.readings[regionId]
+    const text = rd?.state === 'accepted' ? readingText(rd) : undefined
     if (!p || !region || region.sourceHash !== sourceHash || !text) return false
     // the interpretation this calculation is for: same ink is not enough — an edited reading is a different question
     const interp = p.readings[regionId]?.interpretationRevision ?? 0
@@ -322,7 +328,9 @@ export function useNova(o: Options) {
     trace(key, 'auto-start')
     try {
       const diagramPng = await diagramNear(p, region).catch(() => undefined) // geometry: the drawing beside the question
-      const budget = force ? INTERACTIVE_DEADLINE_MS : (lineDeadline.current.get(key) ?? Date.now() + INTERACTIVE_DEADLINE_MS) - Date.now()
+      // a student confirmation (expectText) is a fresh request: the line's own clock may have run out while the reading
+      // service was timing out, and confirming must still produce the answer
+      const budget = force || expectText !== undefined ? INTERACTIVE_DEADLINE_MS : (lineDeadline.current.get(key) ?? Date.now() + INTERACTIVE_DEADLINE_MS) - Date.now()
       if (budget <= 300) throw new ApiFailure('TIMEOUT', 'Out of time for this line.', true)
       const autoCtl = new AbortController()
       const autoTimer = setTimeout(() => autoCtl.abort(new DOMException('Out of time for this line.', 'TimeoutError')), budget)
@@ -1021,6 +1029,11 @@ export function useNova(o: Options) {
     const region = p?.regions.find((r) => r.id === regionId)
     const text = readingText(p?.readings[regionId]) ?? ''
     if (!text) return setStatus({ state: 'notice', message: 'NOVA has no reading for this line yet. Type the expression to continue.', anchorRegionId: regionId, edit: regionId })
+    // an unconfirmed reading is never solved: the student confirms or corrects it first (one tap), then NOVA solves it
+    if (p?.readings[regionId]?.state !== 'accepted') {
+      solveAfterConfirm.current.add(regionId)
+      return setStatus({ state: 'notice', message: `Check what NOVA read first: “${text}”. Confirm or correct it and NOVA solves it.`, anchorRegionId: regionId, edit: regionId })
+    }
     // a graph only for "y = f(x)" / "f(x) = …": derivatives, integrals and limits are never sent to plotting
     if (/^\s*(y|f\s*\(\s*x\s*\))\s*=/.test(text) && !/d\s*\/\s*d|∫|lim|[∪∩∈]/i.test(text)) {
       setStatus({ state: 'idle' })
@@ -1092,6 +1105,7 @@ export function useNova(o: Options) {
     if (!p || !region) return
     readCtl.current.get(regionId)?.abort(new DOMException('confirmed by the student', 'AbortError'))
     setLocalPending((prev) => { if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
+    if (solveAfterConfirm.current.delete(regionId)) { setTimeout(() => solveRef.current(regionId), 120); return } // they had asked for the solution
     void react(regionId, region.sourceHash, false, text.trim().slice(0, 160))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -1105,8 +1119,10 @@ export function useNova(o: Options) {
     setLocalPending((prev) => { const n = { ...prev }; delete n[regionId]; return n })
     trace(`${regionId}:${region.sourceHash}`, 'local', { status: 'confirmed', reliable: true, gate: 'student confirmed', text: lp.read.literal })
     acceptLocal(p.id, regionId, lp.sourceHash, lp.read.literal, 'local-v3g + student', true)
+    if (solveAfterConfirm.current.delete(regionId)) setTimeout(() => solveRef.current(regionId), 120)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+  solveRef.current = (regionId: string) => void solveHere(regionId)
 
   return { useLocal, reactAccepted, phases, status, setStatus, ask, readNow, contentChanged, cancel, scheduler, solveHere, localPending, answerLocal, clarifies, dropClarify, resolveClarify }
 }

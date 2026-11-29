@@ -1123,11 +1123,22 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
                   if (nova.status.edit === r.id) nova.setStatus({ state: 'idle' })
                 }
                 const qc = questionOf(r.id)
+                const lp = nova.localPending[r.id]
+                const localQ = lp && lp.sourceHash === r.sourceHash && lp.read.clarify.length ? { literal: lp.read.literal, q: lp.read.clarify[0] } : null
                 return (
                   <div key={r.id} className="clarify-card" data-testid="clarify-card" data-region={r.id} role="dialog" aria-label="NOVA needs one detail" style={{ left, top }} onPointerDown={(e) => e.stopPropagation()}>
-                    <div className="cc-q">{qc ? `Question ${qc.question.number}: ` : ''}{c ? c.question : nova.status.edit === r.id && typeFor?.regionId !== r.id ? `NOVA couldn't read ${qc ? 'your answer' : 'this line'}${nova.status.message ? ` (${nova.status.message.replace(/\.$/, '')})` : ''}. Type it, so NOVA can help with it (your ink stays).` : 'Type what this line says:'}</div>
+                    <div className="cc-q">{qc ? `Question ${qc.question.number}: ` : ''}{c ? c.question : nova.status.edit === r.id && nova.status.message?.startsWith('Check what NOVA read') ? nova.status.message : nova.status.edit === r.id && typeFor?.regionId !== r.id ? `NOVA couldn't read ${qc ? 'your answer' : 'this line'}${nova.status.message ? ` (${nova.status.message.replace(/\.$/, '')})` : ''}. Type it, so NOVA can help with it (your ink stays).` : 'Type what this line says:'}</div>
                     {c && c.options.map((o) => <button key={o.text} className="vb-btn" data-testid="clarify-option" onClick={() => submit(o.text)}>{o.label}</button>)}
                     {!c && nova.status.edit === r.id && nova.status.retry && <button className="vb-btn" data-testid="recover-retry" onClick={() => { const f = nova.status.retry!; nova.setStatus({ state: 'idle' }); f() }}>Retry reading</button>}
+                    {/* the reading service gave up, but NOVA's own reader has the line and one question: answer it right here */}
+                    {!c && nova.status.edit === r.id && localQ && (
+                      <div className="cc-local" data-testid="recover-local">
+                        <span>NOVA read <b className="mono">{localQ.literal}</b>. {localQ.q.question}</span>
+                        {localQ.q.options.filter((o) => o !== 'something else').map((o) => (
+                          <button key={o} className="vb-btn" data-testid="recover-local-option" onClick={() => { nova.setStatus({ state: 'idle' }); void nova.answerLocal(r.id, localQ.q, o) }}>{o === '×' ? '× (times)' : o === 'x' ? 'x (letter)' : o}</button>
+                        ))}
+                      </div>
+                    )}
                     {!c && nova.status.edit === r.id && nova.status.alt && <button className="vb-btn" data-testid="recover-explain-question" title="Explains the printed question; your unreadable answer is not reviewed" onClick={() => { const f = nova.status.alt!.run; nova.setStatus({ state: 'idle' }); f() }}>{nova.status.alt.label}</button>}
                     <form className="cc-edit" onSubmit={(e) => { e.preventDefault(); submit(new FormData(e.currentTarget).get('t') as string) }}>
                       <input name="t" data-testid="clarify-input" defaultValue={typeFor?.regionId === r.id ? typeFor.text : c ? c.template ?? '' : readingText(page.readings[r.id]) ?? ''} placeholder={c ? 'or type it differently' : 'e.g. ∫_0^1 x^2 dx'} aria-label="Type the expression" />

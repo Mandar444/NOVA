@@ -160,6 +160,8 @@
 /* NOVA's one focused question (notation) or the "type it" recovery, beside the line */
 .clarify-card { position: absolute; z-index: 9; max-width: 340px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 10px 12px; border-radius: 12px; background: var(--nv-surface, #fff); border: 1px solid #e9c46a; box-shadow: 0 4px 16px rgba(0,0,0,.12); font-size: 13px; }
 .clarify-card .cc-q { flex-basis: 100%; font-weight: 600; }
+.clarify-card .cc-local { flex-basis: 100%; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.clarify-card .cc-local > span { flex-basis: 100%; }
 .clarify-card .cc-edit { flex-basis: 100%; display: flex; gap: 6px; align-items: center; }
 .clarify-card input { flex: 1; min-width: 0; font: inherit; border: 1px solid #d8dbe0; border-radius: 8px; padding: 4px 8px; }
 .region-menu .menu-btn.strong { font-weight: 700; color: var(--nv-accent, #5b4df0); }

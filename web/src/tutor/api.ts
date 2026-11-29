@@ -114,9 +114,9 @@ const json = (body: unknown, budgetMs?: number): RequestInit => ({
 })
 
 /** One interactive attempt (write a line → its reading and NOVA's answer), end to end. The server may override it. */
-export let INTERACTIVE_DEADLINE_MS = 30_000
+export let INTERACTIVE_DEADLINE_MS = 90_000
 /** One help request (read the line if needed + teach), end to end. The server may override it. */
-export let TEACHING_DEADLINE_MS = 45_000
+export let TEACHING_DEADLINE_MS = 100_000
 export function setTeachingDeadline(ms: number | undefined) {
   if (ms && ms >= 10_000 && ms <= 600_000) TEACHING_DEADLINE_MS = ms
 }
