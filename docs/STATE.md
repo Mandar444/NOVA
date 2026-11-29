@@ -424,3 +424,6 @@ Tests: web 144, reader guards 5, server 309. Not verified on a real iPad.
 ## iPad status pill — a20fad5 (2026-11-29)
 User report (lab iPad): the reading/status pill shown on laptop and phone was missing. Cause: at 700–1119 px (iPad portrait ≈ 768–834) there is no room between the two top capsules; the pill was squeezed to a dot (idle) or its error text wrapped letter by letter into a tall strip that pushed the capsules halfway down (matches the user's screenshot). Fix: on those widths the pill sits on its own row under the bar.
 Browser (Chrome emulation, touch, no hover; not Safari): 820×1180 and 768×1024 → "NOVA checked 1 line" fully visible under the bar; 1180×820 unchanged (centre). Long states at 820: "Reading your line… Stop" 380 px wide; time-out error 560 px wide with Retry; capsules stay at the top. Automatic reading worked at iPad size without Select/Solve ("3+4=" → 7 written).
+
+## DEPLOYED (2026-11-29) — ef956ee
+main 326b0ae → ef956ee (slow-reading fixes db8ddf1 + iPad status pill a20fad5). Vercel served index-COaEv8n_.js (same as the local build) ~50 s after the push; live capabilities interactiveDeadlineMs 90000 / teachingDeadlineMs 100000; tablet pill CSS and the slow-service message present in the served assets. Rollback: push 326b0ae (previous live) back to main.
