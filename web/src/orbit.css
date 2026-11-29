@@ -150,6 +150,13 @@ button:disabled { opacity: 0.35; }
 .ob-top.phone .ob-left { flex: 1; height: 52px; border-radius: 18px; padding: 0 4px; }
 .ob-center { flex: 1; display: flex; justify-content: center; min-width: 0; pointer-events: none; }
 .ob-center > * { pointer-events: auto; }
+/* tablets (iPad portrait 744-834 px, small laptops): no room between the two capsules, so the status pill
+   ("Reading your line…", errors, "NOVA checked 2 lines") gets its own row under them instead of being squeezed
+   to a dot or wrapped letter by letter into a tall strip */
+@media (min-width: 700px) and (max-width: 1119px) {
+  .ob-top:not(.phone) .ob-center { position: absolute; top: 66px; left: 0; right: 0; }
+  .ob-top:not(.phone) .ob-center > .ob-pill { max-width: min(560px, 100%); }
+}
 
 .ob-icon { width: 44px; height: 44px; border-radius: 14px; border: 0; background: transparent; color: var(--nv-text); display: inline-flex; align-items: center; justify-content: center; flex: none; }
 .ob-icon:hover:not(:disabled) { background: var(--nv-fill); }
