@@ -27,7 +27,7 @@ def lines_of(j):
 def test_dictated_bounded_integral_full_solution():
     j = client.post("/api/v1/tutor", json=tb("∫_0^2 x^2 dx")).json()
     sup = lambda t: t.replace("^3", "³").replace("^2", "²")
-    assert [sup(x) for x in lines_of(j)[-2:]] == ["= [x³/3]₀²", "= 8/3"] and j["verifiedBy"] == "deterministic"
+    assert [sup(x) for x in lines_of(j)[-3:]] == ["= [x³/3]₀²", "= 2³/3 - 0³/3", "= 8/3"] and j["verifiedBy"] == "deterministic"
 
 
 def test_indefinite_integral():

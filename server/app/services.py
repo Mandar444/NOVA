@@ -18,11 +18,11 @@ from .images import decode_png
 from .maths.arith import check_arith, looks_arithmetic
 from .maths.hints import arith_hint
 from .maths.notation import differential_equation, notation_issue
-from .maths.worked import worked_solution
+from .maths.worked import is_power_integrand, worked_solution
 from .maths import lesson_figures, lesson_scene
 from .maths.graph import graph
 from .maths.linear import MathError, check_step, fmt, is_isolated, parse_equation, solution_set
-from .maths.solve import SolveError, run as solve_run, tokenize as solve_tokenize, verify_content
+from .maths.solve import SolveError, _RAW_SYMPY, run as solve_run, tokenize as solve_tokenize, verify_content
 from .maths.steps import explained_steps, next_step, solution_steps
 from .providers.bharatcode import parse_json_object, provider
 from .providers.prompts import TEACH_INSTRUCTIONS, PRACTICE_INSTRUCTIONS, SOLVE_ANY_INSTRUCTIONS, EXAM_NOTE, EXAM_REVIEW, PAPER_INSTRUCTIONS, RECOGNIZE_INSTRUCTIONS, RECOGNIZE_USER, TUTOR_INSTRUCTIONS
@@ -519,23 +519,43 @@ def topic_expression(question: str) -> str | None:
     return None
 
 
+def _max_var_degree(text: str) -> int:
+    """Highest explicit integer power of a variable found in text (e.g. x³ or x^3 -> 3; x² -> 2)."""
+    t = text.translate(str.maketrans("⁰¹²³⁴⁵⁶⁷⁸⁹", "0123456789"))
+    degs = [int(m.group(1)) for m in re.finditer(r"[a-zθ]\s*\^\s*(\d+)", t, re.I)]
+    degs += [int(m.group(1)) for m in re.finditer(r"[a-zθ](\d+)", t, re.I) if int(m.group(1)) >= 2]
+    return max(degs, default=1 if re.search(r"[a-zθ]", t, re.I) else 0)
+
+
 def topic_rules(text: str) -> tuple[str, list[str]]:
     """The rule(s) a maths topic rests on — what the student needs, never the answer to their question."""
     t = text.lower()
     if "∫" in text or "integra" in t:
-        rules = ["∫ xⁿ dx = xⁿ⁺¹/(n + 1) + C   (n ≠ −1)"]
-        if re.search(r"∫\s*_|from\s+\S+\s+to", text):
-            rules.append("∫ₐᵇ f(x) dx = F(b) − F(a),  F = antiderivative")
-        return "Integration: the power rule", rules
+        definite = bool(re.search(r"∫\s*_|from\s+\S+\s+to", text))
+        body = re.sub(r"^.*?∫\s*(?:_\{?[^}\s^]*\}?\s*\^\{?[^}\s]*\}?)?", "", text)
+        body = re.sub(r"\bd[a-zθ]\b.*$", "", body)
+        if is_power_integrand(body):
+            rules = ["∫ xⁿ dx = xⁿ⁺¹/(n + 1) + C   (n ≠ −1)"]
+            if definite:
+                rules.append("∫ₐᵇ f(x) dx = F(b) − F(a),  F = antiderivative")
+            return "Integration: the power rule", rules
+        rules = ["Find an antiderivative F with F′ = f"]
+        if definite:
+            rules.append("∫ₐᵇ f(x) dx = F(b) − F(a)")
+        return "Integration", rules
     if "d/d" in t or "differentiat" in t or "derivative" in t:
         rules = ["d/dx(xⁿ) = n·xⁿ⁻¹"]
         if "sin" in t or "cos" in t:
             rules.append("d/dx(sin x) = cos x,  d/dx(cos x) = −sin x")
         return "Differentiation", rules
-    if re.search(r"(x\^2|x²).*=", text):
-        return "Quadratic equations", ["ax² + bx + c = 0: factorise, or", "x = (−b ± √(b² − 4ac)) / 2a"]
-    if re.search(r"[a-z].*=", text):
-        return "Solving an equation", ["Do the same thing to both sides", "until the letter is alone"]
+    if "=" in text:
+        deg = _max_var_degree(text)
+        if deg == 2 and not re.search(r"sin|cos|tan|log|ln|exp|√|sqrt", t):
+            return "Quadratic equations", ["ax² + bx + c = 0: factorise, or", "x = (−b ± √(b² − 4ac)) / 2a"]
+        if deg >= 3:
+            return "Polynomial equations", ["Try the Rational Root Theorem or factoring", "to lower the degree step by step"]
+        if re.search(r"[a-z]", t):
+            return "Solving an equation", ["Do the same thing to both sides", "until the letter is alone"]
     return "", []
 
 
@@ -1142,12 +1162,22 @@ async def tutor(req: TutorRequest) -> TutorResponse:
                         [lines_action(lines, "Differential equation", target.regionId, False)], verified="none")
 
     # ---- closed problems (∫, d/dx, lim, expressions): exact worked lines from the engine, beside the question
-    if target and req.intent in ("solve", "complete") and not req.exam:
+    if target and req.intent in ("solve", "complete") and not req.exam and not looks_arithmetic(target.text):
         ws = await asyncio.to_thread(worked_solution, target.text)
         if ws:
             lines, final, rule = ws
-            if req.intent == "complete" and len(lines) > 2:
-                return done(f"Next step: {rule}." if rule else "Here is the next step.", [lines_action(lines[:2], "Next step", target.regionId, True)], verified="deterministic")
+            if req.intent == "complete":
+                if len(lines) > 2:
+                    return done(f"Next step: {rule}." if rule else "Here is the next step.", [lines_action(lines[:2], "Next step", target.regionId, True)], verified="deterministic")
+                # Only 2 lines ([problem, final]): never dump the final answer on Next step — ask the tutor for 1 step.
+                step_req = req.model_copy(update={"intent": "hint", "question": "Give ONLY ONE single next step to start solving this. Do NOT state or reveal the final answer."})
+                try:
+                    expl, raw, model = await _ask_model(step_req, known, None, [final])
+                    acts = _validate_actions(raw, step_req, known, None, final)
+                    lead = f"Next step ({rule}; model-guided): " if rule else "Model-guided next step (not engine-checked): "
+                    return done(lead + expl, acts, verified="model", model=model)
+                except ApiError:
+                    return done(f"Next step: {rule}." if rule else "Try rewriting the expression into a simpler equivalent form first.", [], verified="none")
             if req.intent == "solve":
                 return done(f"Worked out exactly by NOVA's engine{(' — ' + rule) if rule else ''}. Result: {final}.",
                             [lines_action(lines, "Full solution", target.regionId, True)], verified="deterministic")
@@ -1174,14 +1204,22 @@ async def tutor(req: TutorRequest) -> TutorResponse:
     # ---- lines ending "=" beyond plain arithmetic: trig values, identities, algebra, calculus
     if target and target.text.rstrip().endswith("=") and not looks_arithmetic(target.text):
         r = await asyncio.to_thread(solve_run, target.text, "finish")
+        raw_ans = r.answer if (r.status == "answered" and r.answer and not _RAW_SYMPY.search(r.answer)) else None
         if req.intent == "complete":
-            if r.status != "answered" or not r.answer:
-                return done(f"NOVA can't finish this line exactly: {r.message or 'unsupported form'}", [], verified="none")
-            act = _action_adapter.validate_python({"id": f"{rid}:0", "type": "write_equation", "anchorRegionId": target.regionId, "expression": completed_line(target.text, r.answer), "purpose": "completion", "verified": True})
+            # Never dump a multi-step calculus/series answer as "Next step", and fall back to a 1-step model guide for ∑ / unsupported syntax.
+            if not raw_ans or re.search(r"[∫∑]|lim\b|d/d", target.text, re.I):
+                step_req = req.model_copy(update={"intent": "hint", "question": "Give ONLY ONE single next step to proceed. Do NOT state or reveal the final answer."})
+                try:
+                    expl, raw, model = await _ask_model(step_req, known, None, [raw_ans] if raw_ans else [])
+                    acts = _validate_actions(raw, step_req, known, None, raw_ans)
+                    return done("Model-guided next step (not engine-checked): " + expl, acts, verified="model", model=model)
+                except ApiError:
+                    return done(f"NOVA can't finish this line exactly: {r.message or 'unsupported form'}", [], verified="none")
+            act = _action_adapter.validate_python({"id": f"{rid}:0", "type": "write_equation", "anchorRegionId": target.regionId, "expression": completed_line(target.text, raw_ans), "purpose": "completion", "verified": True})
             return done("Here is the finished line, worked out exactly by NOVA.", [act], verified="deterministic")
         if req.intent == "check":
             return done("This line isn't finished yet. Write your answer after '=', then check again.", [], verified="deterministic")
-        hidden = r.answer if r.status == "answered" else None
+        hidden = raw_ans
         expl, raw, model = await _ask_model(req, known, None, [hidden])
         return done(expl, _validate_actions(raw, req, known, None, hidden), verified="model", model=model)
 
@@ -1297,10 +1335,13 @@ async def tutor(req: TutorRequest) -> TutorResponse:
                                 return done(explanation, [act], check=check, verified="deterministic", model=model)
             except ApiError as e:
                 log.info("non-linear step: model unavailable (%s)", e.code)
+            # Keep Next step to one single step: if the model gave a step we couldn't verify, return it labeled as
+            # model-guided instead of spoiling the full solution (all roots).
+            if explanation:
+                return done("Model-guided next step (not engine-checked): " + explanation, [], check=check, verified="model", model=model)
             r = await asyncio.to_thread(solve_run, base, "solve")
             if r.status == "answered" and r.answer:
-                act = _action_adapter.validate_python({"id": f"{rid}:0", "type": "write_equation", "anchorRegionId": anchor, "expression": completed_line(base, r.answer), "purpose": "completion", "verified": True})
-                return done("NOVA couldn't verify a single step here, so this is the exact solution.", [act], check=check, verified="deterministic", model=model)
+                return done("NOVA couldn't verify a single step right now. Try finding one valid move (e.g. a factor or root), or tap Full solution.", [], check=check, verified="none", model=model)
             return done(f"NOVA can't take a checked next step from this line: {r.message}", [], check=check, verified="deterministic", model=model)
         proposal: str | None = None
         explanation = ""
@@ -1437,8 +1478,10 @@ async def _auto_exact(text: str, problem: str | None, auto_answer: bool) -> dict
         if not auto_answer:
             return {"kind": "none"}
         r = await asyncio.to_thread(solve_run, t, "finish")
-        if r.status == "answered" and r.answer:
+        if r.status == "answered" and r.answer and not _RAW_SYMPY.search(r.answer):
             return {"kind": "answer", "answer": r.answer, "message": "Worked out exactly by NOVA."}
+        if r.status == "answered" and r.answer and _RAW_SYMPY.search(r.answer):
+            return {"kind": "none", "message": "NOVA can't find this in closed form."}
         if r.message and "division by zero" in r.message.lower():
             return {"kind": "answer", "answer": "undefined", "message": "Division by zero is undefined."}  # explicit, not silent
         return {"kind": "none", "message": r.message}
@@ -1477,13 +1520,13 @@ async def _auto_exact(text: str, problem: str | None, auto_answer: bool) -> dict
             lhs, _, rhs = t.partition("=")
             var = (re.search(r"[a-zθ]", re.sub(r"sin|cos|tan|sec|cosec|cot|log|ln", "", lhs + rhs)) or ["x"])[0]
             roots = nr.answer.split(" or ")
-            steps = [f"f({var}) = {nr.approx} = 0", "no exact algebra form"]
-            notes = ["move everything to one side", "so solve it numerically"]
+            steps = [f"f({var}) = {nr.approx} = 0", "no exact algebra form found"]
+            notes = ["move everything to one side", "numeric approximation (not a proof)"]
             for root in roots:
                 steps.append(root + (" + 2nπ" if nr.note else ""))
                 notes.append("where f changes sign" if not nr.note else "repeats every 2π")
-            notes[-1] = "answer"
-            return {"kind": "solution", "steps": steps[:10], "notes": notes[:10], "moves": [None] * min(10, len(steps)), "answer": nr.answer, "message": "Solved numerically by NOVA."}
+            notes[-1] = "approx. root"
+            return {"kind": "solution", "steps": steps[:10], "notes": notes[:10], "moves": [None] * min(10, len(steps)), "answer": nr.answer, "message": "Solved numerically by NOVA (approximate — not an algebraic proof)."}
     # an equation to solve (x + 3 = 4): write the whole worked solution
     if r.status == "answered" and r.kind in ("solved", "rearranged") and r.answer:
         if not auto_answer:
@@ -1496,8 +1539,11 @@ async def _auto_exact(text: str, problem: str | None, auto_answer: bool) -> dict
             fact = await asyncio.to_thread(solve_run, _lhs_minus_rhs(t), "finish")
             if fact.status == "answered" and fact.kind == "factorised" and fact.answer:
                 steps.append(f"{fact.answer} = 0")
+            elif re.search(r"√|sqrt\s*\(", t, re.I):
+                steps.append("isolate √ and square both sides")
+                steps.append("check candidate roots in original equation")
             steps.append(r.answer)
-            notes = (["factorise the left side", "each bracket = 0 gives a value of x"] if len(steps) == 2 else ["answer"])
+            notes = (["isolate radical and square", "discard extraneous roots", "verified solution"] if steps[0].startswith("isolate √") else (["factorise the left side", "each bracket = 0 gives a value of x"] if len(steps) == 2 else ["answer"]))
             moves = [None] * len(steps)
         return {"kind": "solution", "steps": steps[:10], "notes": notes[:10], "moves": moves[:10], "answer": r.answer, "message": "Solved exactly by NOVA." + (f" ({r.note})" if r.note else "")}
     return {"kind": "none"}

@@ -85,16 +85,16 @@ function visibleNotebookArea(v: View): Rect | null {
   const vv = window.visualViewport
   if (vv) bottom = Math.min(bottom, vv.offsetTop + vv.height) // the on-screen keyboard
   const rects = (sel: string) => [...document.querySelectorAll(sel)].map((e) => e.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0)
-  for (const r of rects('.ob-capsule, .ob-top')) if (r.top < ws.top + ws.height / 3) top = Math.max(top, r.bottom)
+  for (const r of rects('.ob-capsule, .ob-top, .ob-pill')) if (r.top < ws.top + ws.height / 3) top = Math.max(top, r.bottom)
   // (a toast near the bottom counts too: the end of the notes must not land under it)
-  for (const r of rects('.ob-dock, .ob-phonebar, .ob-zoomcap, .ob-speak, .toast')) if (r.top > ws.top + ws.height / 2) bottom = Math.min(bottom, r.top)
+  for (const r of rects('.ob-dock.bottom, .ob-phonebar, .ob-zoomcap, .ob-speak, .toast')) if (r.top > ws.top + ws.height / 2) bottom = Math.min(bottom, r.top)
   for (const r of rects('.ask-panel')) {
     if (r.left <= ws.left + 4 && r.right >= ws.right - 4) bottom = Math.min(bottom, r.top) // phone sheet
     else right = Math.min(right, r.left)
   }
   for (const r of rects('.test-panel')) if (r.left > ws.left + 100) right = Math.min(right, r.left)
-  for (const r of rects('.ob-side, .pages-rail')) if (r.right < ws.left + ws.width / 2) left = Math.max(left, r.right)
-  const pad = 16
+  for (const r of rects('.ob-side, .pages-rail, .ob-dock.side')) if (r.right < ws.left + ws.width / 2) left = Math.max(left, r.right)
+  const pad = 24
   if (right - left < 2 * pad + 120 || bottom - top < 2 * pad + 60) return null
   return { x: (left + pad - ws.left - v.tx) / v.scale, y: (top + pad - ws.top - v.ty) / v.scale, w: (right - left - 2 * pad) / v.scale, h: (bottom - top - 2 * pad) / v.scale }
 }
@@ -174,7 +174,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
 
   const toast = useCallback((text: string, action?: Toast['action']) => {
     const id = shortId('t')
-    setToasts((t) => [...t.slice(-2), { id, text, action }])
+    setToasts((t) => [...t.filter((x) => x.text !== text && !(action?.label === 'Undo' && x.action?.label === 'Undo')).slice(-1), { id, text, action }])
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), action ? 8000 : 5000)
   }, [])
 
@@ -1110,6 +1110,9 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
                 const c = nova.clarifies[recoverId]
                 const r = page.regions.find((x) => x.id === recoverId)
                 if (!r) return null
+                // Hide stale auto-recovery cards once an active tutor answer is already rendered for this line.
+                const hasTutorAnswer = page.tutorObjects.some((t) => t.anchorRegionId === r.id && t.status === 'active')
+                if (!c && typeFor?.regionId !== r.id && hasTutorAnswer) return null
                 const left = Math.max(8, Math.min(size.w - 340, view.tx + r.bounds.x * view.scale))
                 const top = Math.max(8, view.ty + (r.bounds.y + r.bounds.h) * view.scale + 10)
                 const submit = (t: string) => {

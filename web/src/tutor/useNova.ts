@@ -136,6 +136,7 @@ export function useNova(o: Options) {
   const localRef = useRef(localPending)
   localRef.current = localPending
   const localAnswerSeq = useRef(new Map<string, number>())
+  const localCacheRef = useRef(new Map<string, { sourceHash: string; read: Awaited<ReturnType<typeof readLocally>> }>())
   useEffect(() => { warmLocalReader() }, [])
   const [status, setStatus] = useState<TutorStatus>({ state: 'idle' })
   const opts = useRef(o)
@@ -187,6 +188,32 @@ export function useNova(o: Options) {
     if (automatic) void react(regionId, sourceHash)
   }
 
+  /** Fast speculative local-only read after a short pen-up pause. Commits early ONLY for clear, complete
+   *  `... =` arithmetic lines (status === 'answer') so we never spoil mid-thought writing, flash false-wrong marks
+   *  while a student finishes a multi-digit answer, or send half-written ink to the cloud. */
+  const tryLocalEarly = useCallback(async (regionId: string): Promise<boolean> => {
+    if (!localReaderEnabled() || opts.current.penActive.current) return false
+    const p = page()
+    const region = p?.regions.find((r) => r.id === regionId)
+    if (!p || !region || region.typedId || isTinyRegion(p, region) || chosenOption(p, region)) return false
+    const strokes = region.sourceStrokeIds.map((id) => p.strokes.find((s) => s.id === id)?.points).filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
+    if (!strokes.length) return false
+    const lr = await readLocally(strokes).catch(() => null)
+    if (!lr || opts.current.penActive.current) return false
+    const now0 = page(), cur0 = now0?.regions.find((r) => r.id === regionId)
+    if (!now0 || now0.id !== p.id || !cur0 || cur0.sourceHash !== region.sourceHash) return false
+    if (lr.result.reliable && lr.result.status === 'answer') {
+      trace(`${regionId}:${region.sourceHash}`, 'local', { early: true, ms: lr.ms, text: lr.result.literal })
+      localCacheRef.current.delete(regionId)
+      setLocalPending((prev) => { if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
+      acceptLocal(p.id, regionId, region.sourceHash, lr.result.literal, 'local-v3g', true)
+      return true
+    }
+    // Cache so the normal pauseMs read reuses this result instead of running the CNN twice on identical ink.
+    localCacheRef.current.set(regionId, { sourceHash: region.sourceHash, read: lr })
+    return false
+  }, [])
+
   const readRegion = useCallback(async (regionId: string, changedAt: number = Date.now(), budget?: HelpBudget, automatic = true) => {
     const p = page()
     const region = p?.regions.find((r) => r.id === regionId)
@@ -207,9 +234,11 @@ export function useNova(o: Options) {
     trace(key, 'read-start')
     // 1. NOVA's own reader in the browser (worker). Acts alone only on lines that pass the reliability gate.
     if (localReaderEnabled()) {
-      const strokes = region.sourceStrokeIds.map((id) => p.strokes.find((s) => s.id === id)?.points).filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
+      const cached = localCacheRef.current.get(regionId)
+      if (cached && cached.sourceHash === region.sourceHash) localCacheRef.current.delete(regionId)
+      const strokes = cached && cached.sourceHash === region.sourceHash ? null : region.sourceStrokeIds.map((id) => p.strokes.find((s) => s.id === id)?.points).filter((s): s is NonNullable<typeof s> => !!s && s.length > 0)
       try {
-        const lr = await readLocally(strokes)
+        const lr = cached && cached.sourceHash === region.sourceHash ? cached.read : await readLocally(strokes!)
         trace(key, 'local', { ms: lr.ms, status: lr.result.status, reliable: lr.result.reliable, gate: lr.result.gate.join('; '), text: lr.result.literal })
         const now0 = page(), cur0 = now0?.regions.find((r) => r.id === regionId)
         if (!now0 || now0.id !== p.id || !cur0 || cur0.sourceHash !== region.sourceHash) { trace(key, 'stale-drop'); return }
@@ -405,7 +434,8 @@ export function useNova(o: Options) {
           }
         }
       } else {
-        const block = composeLines('', res.steps, { ...style, height: style.height * 0.85 }, getLibrary())
+        const maxW = view ? Math.max(240, view.w - 32) : undefined
+        const block = composeLines('', res.steps, { ...style, height: style.height * 0.85 }, getLibrary(), undefined, maxW)
         const pos = spot(block.w, block.h)
         strokes = moveBlock(block, pos.x, pos.y)
       }
@@ -443,6 +473,8 @@ export function useNova(o: Options) {
   const scheduler = useMemo(
     () =>
       new RecognitionScheduler({
+        localPauseMs: 650,
+        runLocal: tryLocalEarly,
         run: (id, auto, changedAt, budget) => readRegion(id, changedAt, budget, auto),
         cancel: (id) => readCtl.current.get(id)?.abort(new DOMException('replaced', 'AbortError')),
         isFresh: (id) => {
@@ -459,7 +491,7 @@ export function useNova(o: Options) {
           }),
         onCapReached: () => opts.current.onCapReached(),
       }),
-    [readRegion],
+    [readRegion, tryLocalEarly],
   )
 
   useEffect(() => {
@@ -474,6 +506,7 @@ export function useNova(o: Options) {
       tutorGen.current++
       tutorAbort.current?.abort()
       aborts.forEach((c) => c.abort())
+      localCacheRef.current.clear()
       stopSpeaking()
       setPhases({})
       setStatus({ state: 'idle' })
@@ -488,7 +521,10 @@ export function useNova(o: Options) {
       tutorGen.current++
       tutorAbort.current?.abort()
       stopSpeaking()
-      if (regionId) scheduler.contentChanged(regionId)
+      if (regionId) {
+        localCacheRef.current.delete(regionId)
+        scheduler.contentChanged(regionId)
+      }
     },
     [scheduler, status.state],
   )

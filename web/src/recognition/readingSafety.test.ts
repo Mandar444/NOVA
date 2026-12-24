@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import type { LocalResult } from './localReader'
 import { canOfferLocalReading, cloudReadingReview } from './readingSafety'
+import { speakableMath } from '../ui/Readback'
+import { compose } from '../handwriting/compose'
+import { GLYPHS } from '../handwriting/glyphs'
 
 const read = (literal: string, labels: string[], extra: Partial<LocalResult> = {}): LocalResult => ({
   literal, status: 'unsupported', result: null, verdict: null, reason: '', clarify: [], guards: [], reliable: false, gate: [],
@@ -38,5 +41,39 @@ describe('recognition handoff safety', () => {
   it('does not reject an ordinary consistent reading or invent an empty-cloud alternative', () => {
     expect(cloudReadingReview(read('3 + 2 =', ['3', '+', '2', '=']), '3+2=').required).toBe(false)
     expect(cloudReadingReview(read('/', ['/'], { guards: [{ index: 0, guard: 'G1' }] }), '').required).toBe(false)
+  })
+  it('skips false cross ambiguity when cloud reading has explicit exponents', () => {
+    const r = read('2 × + 3 × = 5 ×', ['2', '×', '+', '3', '×', '=', '5', '×'], {
+      status: 'clarify',
+      clarify: [{ index: 1, question: 'Which cross?', options: ['×', 'x'] }],
+    })
+    expect(cloudReadingReview(r, '2^x + 3^x = 5^x').required).toBe(false)
+  })
+  it.each([
+    ['6 × 7 =', '6×7='],
+    ['(4 + 6) × 2 =', '(4+6)×2='],
+    ['2 × + 5 = 11', '2x+5=11'],
+  ])('skips false cross ambiguity for unambiguous context %s -> %s', (literal, cloud) => {
+    const r = read(literal, [...literal.replace(/\s/g, '')], {
+      status: 'clarify',
+      clarify: [{ index: 1, question: 'Which cross?', options: ['×', 'x'] }],
+    })
+    expect(cloudReadingReview(r, cloud).required).toBe(false)
+  })
+})
+
+describe('P1 accessibility & stroke glyphs', () => {
+  it('keeps minus sign in aria-label text', () => {
+    expect(speakableMath('52 - 18 =')).toBe('52 minus 18 =')
+    expect(speakableMath('52 − 18 =')).toBe('52 minus 18 =')
+  })
+  it('defines dedicated glyphs for :, …, ô, *, and ^ and composes subscripts', () => {
+    for (const ch of [':', '…', 'ô', '*', '^']) {
+      expect(GLYPHS[ch]).toBeDefined()
+      expect(GLYPHS[ch]).not.toBe(GLYPHS['·'])
+    }
+    const style = { height: 24, slant: 0, width: 2, seed: 1 }
+    const out = compose("∫₀¹ x²: … L'Hôpital", style)
+    expect(out.strokes.length).toBeGreaterThan(10)
   })
 })

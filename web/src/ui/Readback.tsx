@@ -55,9 +55,16 @@ function Waiting({ since, onStop, onTypeIt, children }: { since?: number; onStop
   )
 }
 
+/** Preserve operators like minus for screen readers (VoiceOver/NVDA otherwise skip '-' as punctuation). */
+export function speakableMath(text: string): string {
+  return text.replace(/\s*[−–-]\s*/g, ' minus ').replace(/\s+/g, ' ').trim()
+}
+
 export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredRegionId, onAccept, onRetry, onTypeIt, onLocalUse, onSelect, onQuick, showAccepted = true, localPending = {}, onLocalAnswer, onStop }: Props) {
   const [editing, setEditing] = useState<{ id: string; text: string } | null>(null)
   const [open, setOpen] = useState<string | null>(null) // the line whose help card is open
+  const [keptChip, setKeptChip] = useState<string | null>(null) // keep "NOVA read" chip visible after tapping Hint/Next step/Explain
+  const [expandedFail, setExpandedFail] = useState<string | null>(null) // keep failed read strip compact until expanded
   // labels sit just under a line, where the next line gets written: only typing fields keep the pen;
   // everything else lets the workspace decide (plain area → ink at once; a button → tap clicks, drag writes)
   const passInk = (e: React.PointerEvent) => { if ((e.target as Element).closest('input, textarea, select')) e.stopPropagation() }
@@ -71,13 +78,14 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
       {page.regions.map((region) => {
         const s = screenRect(view, region.bounds)
         const reading = page.readings[region.id]
-        // a failed read is over once the student confirmed this ink's reading: its error never covers NOVA's answer
+        // a failed read is over once the student confirmed this ink's reading or NOVA already answered it: never cover an answer
         const confirmed = reading?.state === 'accepted' && reading.sourceHash === region.sourceHash
-        const phase = confirmed && phases[region.id]?.phase === 'failed' ? undefined : phases[region.id]
+        const hasAnswer = answered(region.id)
+        const phase = (confirmed || hasAnswer) && phases[region.id]?.phase === 'failed' ? undefined : phases[region.id]
         const isProblem = page.problemRegionId === region.id
         const selected = selectedRegionId === region.id
         const top = s.y + s.h + 4
-        const reveal = selected || open === region.id || hoveredRegionId === region.id || editing?.id === region.id || (!canHover && latestRegion === region.id && !answered(region.id))
+        const reveal = selected || open === region.id || keptChip === region.id || hoveredRegionId === region.id || editing?.id === region.id || (!canHover && latestRegion === region.id && !answered(region.id))
         const needsYou = reading?.state === 'needs_clarification' || phase?.phase === 'failed' || (!!localPending[region.id] && phase?.phase === 'recognizing')
         if (!reveal && !needsYou) return null // quiet page: details appear when you point at a line
         if (region.typedId && !selected && open !== region.id) return null // dictated maths shows itself; help appears when selected
@@ -124,14 +132,24 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
             </div>
           ) : null
           if (phase?.phase === 'recognizing') return <Waiting since={phases[region.id]?.since} onStop={onStop} onTypeIt={onTypeIt ? () => onTypeIt(region.id) : undefined}>{localQs ?? localGuess}</Waiting>
-          if (phase?.phase === 'failed')
+          if (phase?.phase === 'failed') {
+            const canUseLocal = reading?.state === 'readback_ready' && reading.rawText && !/[□\uFFFD]/u.test(reading.rawText) && (!lp || canOfferLocalReading(lp))
+            const isExpanded = expandedFail === region.id
+            const shortMsg = phase.error && /busy/i.test(phase.error) ? 'Service busy'
+              : phase.error && /took too long|time/i.test(phase.error) ? 'Timed out'
+              : phase.error && /could not reach|cannot reach/i.test(phase.error) ? 'Offline'
+              : "Couldn't read"
             return (
               <div className="readback failed">
-                {phase.error && /busy|took too long|read this line in|time/i.test(phase.error) ? phase.error : phase.error && /could not reach|cannot reach/i.test(phase.error) ? "Couldn't reach the reading service. Your ink is safe." : "Couldn't read this line."} <button className="link" onClick={() => onRetry(region.id)}>Retry</button>{onTypeIt && <button className="link" data-testid="type-it" onClick={() => onTypeIt(region.id)}>Type it</button>}
-                {reading?.state === 'readback_ready' && reading.rawText && <span> · NOVA's own reading: <span className="mono">{reading.rawText}</span> {!/[□�]/u.test(reading.rawText) && (!lp || canOfferLocalReading(lp)) && <button className="link strong" onClick={() => onAccept(region.id, reading.rawText)}>Use it</button>} <button className="link" onClick={() => setEditing({ id: region.id, text: reading.rawText })}>Edit</button></span>}
-                {localQs}
+                <span>{shortMsg}</span>
+                {canUseLocal && <> · <button className="link strong" onClick={() => onAccept(region.id, reading!.rawText)}>Use <span className="mono">{reading!.rawText}</span></button></>}
+                {' · '}<button className="link" onClick={() => onRetry(region.id)}>Retry</button>
+                {onTypeIt && <>{' · '}<button className="link" data-testid="type-it" onClick={() => onTypeIt(region.id)}>Type it</button></>}
+                {localQs && <>{' · '}<button className="link" onClick={() => setExpandedFail(isExpanded ? null : region.id)}>{isExpanded ? 'Hide' : 'Details'}</button></>}
+                {isExpanded && localQs}
               </div>
             )
+          }
           if (!reading) return null
           if (reading.status === 'none')
             return (
@@ -142,11 +160,11 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
           if (reading.state === 'accepted') {
             const c = reading.check
             const t = reading.acceptedText ?? ''
-            const go = (intent: 'plot' | 'solve' | 'ask' | 'hint' | 'explain' | 'complete') => { setOpen(null); onQuick(region.id, intent) }
+            const go = (intent: 'plot' | 'solve' | 'ask' | 'hint' | 'explain' | 'complete') => { setOpen(null); if (intent !== 'ask') setKeptChip(region.id); onQuick(region.id, intent) }
             if (open !== region.id) {
-              if (!showAccepted && !selected) return null
+              if (!showAccepted && !selected && keptChip !== region.id) return null
               return (
-                <button className="rb-chip" aria-expanded="false" aria-label={`NOVA read ${t}${c ? `, ${CHECK_LABEL[c.status]}` : ''}. Show help options`} onClick={() => setOpen(region.id)}>
+                <button className="rb-chip" aria-expanded="false" aria-label={`NOVA read ${speakableMath(t)}${c ? `, ${CHECK_LABEL[c.status]}` : ''}. Show help options`} onClick={() => setOpen(region.id)}>
                   <Icon.ask />
                   <span className="rb-text">{t}</span>
                   {c && <span className={`rb-dot ${c.status}`} aria-hidden="true" />}

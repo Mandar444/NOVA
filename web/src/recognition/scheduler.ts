@@ -31,10 +31,14 @@ export function within<T>(p: Promise<T>, budget: HelpBudget | undefined, now: ()
 
 export interface SchedulerOptions {
   pauseMs?: number
+  /** Fast speculative delay for the in-browser CNN only (never calls the cloud). Used when `runLocal` is set. */
+  localPauseMs?: number
   cooldownMs?: number
   sessionCap?: number
   maxInflight?: number
   run: (regionId: string, auto: boolean, changedAt: number, budget?: HelpBudget) => Promise<void>
+  /** Try the local CNN early. Return true only if it completely handled the line so the cloud timer can be cancelled. */
+  runLocal?: (regionId: string, changedAt: number) => Promise<boolean>
   /** Cancel the in-flight read of this region (its content changed, or the student pressed Stop). */
   cancel?: (regionId: string) => void
   /** The region already has a reading of its current content: nothing to do. */
@@ -57,14 +61,16 @@ export class RecognitionScheduler {
   autoCount = 0
   private timer: ReturnType<typeof setTimeout> | null = null
   private timerRegion: string | null = null
+  private localTimer: ReturnType<typeof setTimeout> | null = null
+  private localGen = 0
   private inflight = new Map<string, Promise<void>>()
   private pending: string | null = null
   private changedAt = new Map<string, number>()
   private lastAutoAt = -Infinity
-  private readonly o: Required<Omit<SchedulerOptions, 'onCapReached' | 'cancel' | 'isFresh'>> & Pick<SchedulerOptions, 'onCapReached' | 'cancel' | 'isFresh'>
+  private readonly o: Required<Omit<SchedulerOptions, 'onCapReached' | 'cancel' | 'isFresh' | 'runLocal'>> & Pick<SchedulerOptions, 'onCapReached' | 'cancel' | 'isFresh' | 'runLocal'>
 
   constructor(opts: SchedulerOptions) {
-    this.o = { pauseMs: 2000, cooldownMs: 1000, sessionCap: 60, maxInflight: 2, now: () => Date.now(), ...opts }
+    this.o = { pauseMs: 2000, localPauseMs: 0, cooldownMs: 1000, sessionCap: 60, maxInflight: 2, now: () => Date.now(), ...opts }
   }
 
   /** A stroke was committed into (or removed from) a region. */
@@ -78,6 +84,9 @@ export class RecognitionScheduler {
     this.timerRegion = regionId
     this.o.onPhase(regionId, 'waiting_for_pause')
     this.timer = setTimeout(() => this.fireAuto(regionId), this.o.pauseMs)
+    if (this.o.runLocal && this.o.localPauseMs > 0 && this.o.localPauseMs < this.o.pauseMs) {
+      this.localTimer = setTimeout(() => this.fireLocal(regionId), this.o.localPauseMs)
+    }
   }
 
   /** New pen contact cancels the pause timer; the region remains dirty. */
@@ -126,6 +135,27 @@ export class RecognitionScheduler {
     if (this.timer) clearTimeout(this.timer)
     this.timer = null
     this.timerRegion = null
+    if (this.localTimer) clearTimeout(this.localTimer)
+    this.localTimer = null
+    this.localGen++
+  }
+
+  private fireLocal(regionId: string) {
+    this.localTimer = null
+    if (!this.assist || !this.o.runLocal) return
+    if (this.inflight.has(regionId) || this.o.isFresh?.(regionId)) return
+    const gen = this.localGen
+    const startedAt = this.changedAt.get(regionId) ?? this.o.now()
+    void this.o
+      .runLocal(regionId, startedAt)
+      .then((handled) => {
+        if (!handled) return
+        if (this.localGen !== gen) return // stopped, pen-down, or another timer replaced this one
+        if (this.changedAt.get(regionId) !== startedAt || this.inflight.has(regionId)) return
+        if (this.timerRegion === regionId) this.clearTimer()
+        this.o.onPhase(regionId, null)
+      })
+      .catch(() => undefined) // local errors simply fall through to the normal pauseMs timer
   }
 
   private fireAuto(regionId: string) {

@@ -25,7 +25,7 @@ def final(text):
 
 
 def test_definite_integrals_with_limits():
-    assert worked_solution("∫_0^2 x^2 dx")[0][1:] == ["= [x³/3]₀²", "= 8/3"]
+    assert worked_solution("∫_0^2 x^2 dx")[0][1:] == ["= [x³/3]₀²", "= 2³/3 - 0³/3", "= 8/3"]
     assert final("∫_0^12 x^2 dx") == "576"
     assert final("∫_0^1166 x^2 dx") == str(1166 ** 3) + "/3"  # 1166³/3
     assert final("∫_2^0 x^2 dx") == "-8/3"  # reversed limits

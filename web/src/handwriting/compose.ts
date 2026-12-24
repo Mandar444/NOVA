@@ -38,10 +38,12 @@ type Node =
   | { k: 'ch'; c: string }
   | { k: 'sp' }
   | { k: 'sup'; body: Node[] }
+  | { k: 'sub'; body: Node[] }
   | { k: 'sqrt'; body: Node[] }
   | { k: 'frac'; num: Node[]; den: Node[] }
 
 const SUP_MAP: Record<string, string> = { '⁰': '0', '¹': '1', '²': '2', '³': '3', '⁴': '4', '⁵': '5', '⁶': '6', '⁷': '7', '⁸': '8', '⁹': '9', '⁻': '-' }
+const SUB_MAP: Record<string, string> = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9', '₋': '-' }
 
 function readGroup(s: string, i: number): [string, number] {
   // "(...)" balanced, or a run of digits/letters/. (and a leading minus)
@@ -71,16 +73,24 @@ function parseInline(s: string): Node[] {
       let run = ''
       while (i < s.length && s[i] in SUP_MAP) run += SUP_MAP[s[i++]]
       out.push({ k: 'sup', body: parseInline(run) })
+    } else if (c in SUB_MAP) {
+      let run = ''
+      while (i < s.length && s[i] in SUB_MAP) run += SUB_MAP[s[i++]]
+      out.push({ k: 'sub', body: parseInline(run) })
     } else if (c === '^') {
       const [grp, j] = readGroup(s, i + 1)
       out.push({ k: 'sup', body: parseInline(grp) })
+      i = j
+    } else if (c === '_') {
+      const [grp, j] = readGroup(s, i + 1)
+      out.push({ k: 'sub', body: parseInline(grp) })
       i = j
     } else if (c === '√') {
       const [grp, j] = readGroup(s, i + 1)
       out.push({ k: 'sqrt', body: parseInline(grp) })
       i = j
     } else if (c === '*') {
-      out.push({ k: 'ch', c: '·' })
+      out.push({ k: 'ch', c: '*' })
       i++
     } else {
       out.push({ k: 'ch', c })
@@ -130,7 +140,7 @@ function catmull(points: Pt[], steps = 6): Pt[] {
   return out
 }
 
-const ALIAS: Record<string, string> = { '—': '-', '–': '-', '−': '-', '‐': '-', '×': '×', '⋅': '·', '∙': '·', '’': "'", 'ʹ': "'", ':': '·', ';': ',' }
+const ALIAS: Record<string, string> = { '—': '-', '–': '-', '−': '-', '‐': '-', '×': '×', '⋅': '·', '∙': '·', '’': "'", 'ʹ': "'", ';': ',' }
 
 function glyphFor(c0: string, lib: GlyphLibrary | undefined, rand: () => number): { glyph: Glyph; personal: boolean } {
   const c = ALIAS[c0] ?? c0
@@ -184,6 +194,12 @@ function layout(nodes: Node[], size: number, style: HandStyle, lib: GlyphLibrary
       const inner = layout(n.body, size * 0.5, style, lib, rand)
       add(inner, x + size * 0.03, -size * 0.18)
       x += inner.w + size * 0.08
+      continue
+    }
+    if (n.k === 'sub') {
+      const inner = layout(n.body, size * 0.5, style, lib, rand)
+      add(inner, x + size * 0.02, size * 0.72)
+      x += inner.w + size * 0.06
       continue
     }
     if (n.k === 'sqrt') {

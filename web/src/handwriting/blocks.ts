@@ -209,22 +209,26 @@ export function blockObstacles(page: Page): Rect[] {
  */
 export function placeInView(page: Page, w: number, h: number, view: Rect, near?: Rect, prefer: 'right' | 'below' = 'right'): { x: number; y: number } | null {
   const obstacles = blockObstacles(page)
-  const fits = (x: number, y: number) => {
+  const fits = (x: number, y: number, allowTall = false) => {
     if (x < Math.max(24, view.x) || y < Math.max(24, view.y) || x + w > view.x + view.w) return false
-    if (y + Math.min(h, view.h) > view.y + view.h) return false
+    const needH = allowTall ? Math.min(h, Math.max(48, view.h * 0.5)) : Math.min(h, view.h)
+    if (y + needH > view.y + view.h) return false
     const r = { x, y, w, h }
     return !obstacles.some((o) => intersects(o, r))
   }
-  if (near) {
-    const lx = Math.max(24, view.x, near.x)
-    const right: [number, number] = [near.x + near.w + 60, Math.max(near.y, view.y)]
-    const below: [number, number] = [lx, near.y + near.h + 52]
-    const order = prefer === 'below' ? [below, right] : [right, below]
-    for (const [x, y] of order) if (fits(x, y)) return { x, y }
-    for (let dy = 76; near.y + near.h + dy < view.y + view.h; dy += 24) if (fits(lx, near.y + near.h + dy)) return { x: lx, y: near.y + near.h + dy }
+  const search = (allowTall: boolean): { x: number; y: number } | null => {
+    if (near) {
+      const lx = Math.max(24, view.x, near.x)
+      const right: [number, number] = [near.x + near.w + 60, Math.max(near.y, view.y)]
+      const below: [number, number] = [lx, near.y + near.h + 52]
+      const order = prefer === 'below' ? [below, right] : [right, below]
+      for (const [x, y] of order) if (fits(x, y, allowTall)) return { x, y }
+      for (let dy = 76; near.y + near.h + dy < view.y + view.h; dy += 24) if (fits(lx, near.y + near.h + dy, allowTall)) return { x: lx, y: near.y + near.h + dy }
+    }
+    for (let y = Math.max(24, view.y); y < view.y + view.h; y += 24) for (let x = Math.max(24, view.x); x + w <= view.x + view.w; x += 24) if (fits(x, y, allowTall)) return { x, y }
+    return null
   }
-  for (let y = Math.max(24, view.y); y < view.y + view.h; y += 24) for (let x = Math.max(24, view.x); x + w <= view.x + view.w; x += 24) if (fits(x, y)) return { x, y }
-  return null
+  return search(false) ?? search(true)
 }
 
 export function placeBlock(page: Page, w: number, h: number, near?: Rect, prefer: 'right' | 'below' = 'right'): { x: number; y: number } {

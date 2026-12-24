@@ -54,12 +54,24 @@ _REPL = [
 ]
 
 
+_RAW_SYMPY = re.compile(r"\b(?:Integral|Sum|Limit|Derivative)\s*\(")
+_LIM_PAREN = re.compile(r"\blim\s*_?\s*\(\s*([a-zθ])\s+to\s+([^)]+?)\s*\)", re.IGNORECASE)
+_LIM_SUB = re.compile(r"\blim\s*_\s*([a-zθ])\s+to\s+", re.IGNORECASE)
+
+
+def _has_unevaluated(expr, sp) -> bool:
+    return expr.has(sp.Integral, sp.Limit, sp.Sum, sp.Derivative)
+
+
 def tokenize(text: str) -> list[tuple[str, str]]:
     if len(text) > MAX_CHARS:
         raise SolveError("The line is too long.")
     s = text.strip()
     for a, b in _REPL:
         s = s.replace(a, b)
+    # Normalize OCR forms like "lim_(x→0)", "lim_{x→0}", "lim(x→0)", "lim_x→0" -> "lim x to 0 "
+    s = _LIM_PAREN.sub(lambda m: f"lim {m.group(1)} to {m.group(2)} ", s)
+    s = _LIM_SUB.sub(lambda m: f"lim {m.group(1)} to ", s)
     s = re.sub(r"(\d+)\s*C\s*(\d+)", r" ncr(\1,\2) ", s)  # 5C2
     s = re.sub(r"(\d+)\s*P\s*(\d+)", r" npr(\1,\2) ", s)  # 5P2
     toks: list[tuple[str, str]] = []
@@ -323,10 +335,13 @@ class _P:
         v = sp.Symbol(self.t[j + 1][1], real=True)
         self.i = j + 2
         if lo is not None:
-            return sp.integrate(body, (v, lo, hi))
+            res = sp.integrate(body, (v, lo, hi))
+            if _has_unevaluated(res, sp):
+                raise SolveError("NOVA can't find this integral in closed form.")
+            return res
         self.integral = True
         res = sp.integrate(body, v)
-        if res.has(sp.Integral):
+        if _has_unevaluated(res, sp):
             raise SolveError("NOVA can't find this integral in closed form.")
         return res
 
@@ -339,7 +354,10 @@ class _P:
             self.expect(("to", "to"), "Write a limit as lim x→a ...")
             target = self.unary()
             body = self.term()
-            return sp.limit(body, v, target)
+            res = sp.limit(body, v, target)
+            if _has_unevaluated(res, sp):
+                raise SolveError("NOVA can't evaluate this limit exactly.")
+            return res
         if name == "log" and self.peek() == ("op", "_"):  # log_2 8
             self.take()
             base = self.postfix()
@@ -508,14 +526,20 @@ def _finish(toks, text, sp) -> dict:
     e, p = parse_side(toks, sp)
     if e.has(sp.zoo, sp.nan):
         raise SolveError("The value is undefined.")
+    if _has_unevaluated(e, sp):
+        raise SolveError("NOVA can't evaluate this expression in closed form.")
     suffix = " + C" if p.integral else ""
     if not e.free_symbols:
         v = sp.nsimplify(sp.simplify(e), rational=False) if e.is_finite is not False else e
         if v.has(sp.zoo, sp.nan) or v.is_real is False:
             raise SolveError("The value is undefined (not a real number).")
+        if _has_unevaluated(v, sp):
+            raise SolveError("NOVA can't evaluate this expression in closed form.")
         if v in (sp.oo, -sp.oo):
             return {"status": "answered", "answer": to_hand(v, sp), "kind": "value"}
         ans = f"{float(v):.6g}" if p.decimal and not v.is_Integer else to_hand(sp.radsimp(v), sp, degrees=p.inverse_trig)
+        if _RAW_SYMPY.search(ans):
+            raise SolveError("NOVA can't evaluate this expression in closed form.")
         if len(ans) > 40:
             ans = f"{float(v):.6g}"
         if _shape(ans) == _shape(text.rstrip("= ")):
@@ -523,16 +547,22 @@ def _finish(toks, text, sp) -> dict:
         return {"status": "answered", "answer": ans, "kind": "value", "approx": f"{float(v):.6g}"}
     written = _shape(text.rstrip("= "))
     s = sp.trigsimp(sp.simplify(e))
-    if sp.count_ops(s) <= sp.count_ops(e) and _shape(to_hand(s, sp)) != written:
-        return {"status": "answered", "answer": to_hand(s, sp) + suffix, "kind": "simplified"}
+    s_hand = to_hand(s, sp)
+    if sp.count_ops(s) <= sp.count_ops(e) and _shape(s_hand) != written and not _RAW_SYMPY.search(s_hand):
+        return {"status": "answered", "answer": s_hand + suffix, "kind": "simplified"}
     x = sp.expand(e)
-    if sp.count_ops(x) <= 40 and _shape(to_hand(x, sp)) != written:
-        return {"status": "answered", "answer": to_hand(x, sp) + suffix, "kind": "expanded"}
+    x_hand = to_hand(x, sp)
+    if sp.count_ops(x) <= 40 and _shape(x_hand) != written and not _RAW_SYMPY.search(x_hand):
+        return {"status": "answered", "answer": x_hand + suffix, "kind": "expanded"}
     f = sp.factor(e)
-    if f != e and _shape(to_hand(f, sp)) != written:
-        return {"status": "answered", "answer": to_hand(f, sp) + suffix, "kind": "factorised"}
-    if suffix:
-        return {"status": "answered", "answer": to_hand(e, sp) + suffix, "kind": "integral"}
+    f_hand = to_hand(f, sp)
+    if f != e and _shape(f_hand) != written and not _RAW_SYMPY.search(f_hand):
+        return {"status": "answered", "answer": f_hand + suffix, "kind": "factorised"}
+    e_hand = to_hand(e, sp)
+    if suffix and not _RAW_SYMPY.search(e_hand):
+        return {"status": "answered", "answer": e_hand + suffix, "kind": "integral"}
+    if _RAW_SYMPY.search(e_hand):
+        raise SolveError("NOVA can't evaluate this expression in closed form.")
     return {"status": "not_applicable", "message": "This is already as simple as it gets."}
 
 
