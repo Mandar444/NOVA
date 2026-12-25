@@ -36,7 +36,7 @@ export function setVoiceReplies(on: boolean) {
 }
 
 // ---------------------------------------------------------------- the student's voice and speed (saved)
-export const RATE_MIN = 0.7, RATE_MAX = 1.1, RATE_DEFAULT = 0.85
+export const RATE_MIN = 0.7, RATE_MAX = 1.2, RATE_DEFAULT = 0.98
 export function voiceRate(): number {
   try { const r = Number(localStorage.getItem('nova.voiceRate')); return r >= RATE_MIN && r <= RATE_MAX ? r : RATE_DEFAULT } catch { return RATE_DEFAULT }
 }
@@ -57,9 +57,22 @@ export function activeVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoic
   return (uri && voices.find((v) => v.voiceURI === uri)) || pickVoice(voices, replyLang())
 }
 
-/** Sentences for speaking: split after . ! ? followed by a space — never inside a decimal like 0.5 or 2.75. */
+/** Sentences for speaking: split after . ! ? followed by a space (never inside a decimal like 0.5 or 2.75),
+ *  and split very long chunks at commas/semicolons so Chromium never cuts off speech. */
 export function speechChunks(text: string): string[] {
-  return text.split(/(?<=[.!?])\s+(?=\S)/).map((x) => x.trim()).filter(Boolean)
+  const raw = text.split(/(?<=[.!?])\s+(?=\S)/).map((x) => x.trim()).filter(Boolean)
+  const out: string[] = []
+  for (const s of raw) {
+    if (s.length <= 220) { out.push(s); continue }
+    const clauses = s.split(/(?<=[,;:])\s+(?=\S)/)
+    let buf = ''
+    for (const c of clauses) {
+      if (buf && (buf.length + c.length + 1) > 220) { out.push(buf); buf = c }
+      else buf = buf ? `${buf} ${c}` : c
+    }
+    if (buf) out.push(buf)
+  }
+  return out
 }
 
 // ---------------------------------------------------------------- voices
@@ -83,8 +96,14 @@ export function loadVoices(): Promise<SpeechSynthesisVoice[]> {
 export function pickVoice(voices: SpeechSynthesisVoice[], lang: string): SpeechSynthesisVoice | undefined {
   const l = lang.toLowerCase(), base = l.split('-')[0]
   const norm = (v: SpeechSynthesisVoice) => v.lang.toLowerCase().replace('_', '-')
-  // natural/online voices sound far better than the old desktop ones (Edge: "Neerja/Prabhat Online (Natural)")
-  const rank = (v: SpeechSynthesisVoice) => (/natural|neural|online/i.test(v.name) ? 0 : v.localService ? 1 : 2)
+  // natural/online/google/high-quality OS voices sound far better than robotic desktop ones
+  const rank = (v: SpeechSynthesisVoice) => (
+    /natural|neural|online/i.test(v.name) ? 0
+      : /google/i.test(v.name) ? 1
+      : /\b(samantha|daniel|karen|moira|rishi|neerja|prabhat)\b/i.test(v.name) ? 2
+      : v.localService ? 3
+      : 4
+  )
   const by = (f: (v: SpeechSynthesisVoice) => boolean) => voices.filter(f).sort((a, b) => rank(a) - rank(b))[0]
   if (l === 'en-in') {
     // an Indian accent first: Indian-English voice, else a Hindi voice (it reads English with an Indian accent)
@@ -104,27 +123,48 @@ export function replyLang(): string {
 }
 
 // ---------------------------------------------------------------- maths read aloud
-const SUPS: Record<string, string> = { '²': '^2', '³': '^3', '⁴': '^4', '⁵': '^5', '⁰': '^0', '¹': '^1', 'ⁿ': '^n' }
+const SUPS: Record<string, string> = { '²': '^2', '³': '^3', '⁴': '^4', '⁵': '^5', '⁶': '^6', '⁷': '^7', '⁸': '^8', '⁹': '^9', '⁰': '^0', '¹': '^1', 'ⁿ': '^n', 'ˣ': '^x', '⁻': '^-' }
 const SUBS: Record<string, string> = { '₀': '0', '₁': '1', '₂': '2', '₃': '3', '₄': '4', '₅': '5', '₆': '6', '₇': '7', '₈': '8', '₉': '9' }
 const POW_WORD: Record<string, string> = { '2': 'squared', '3': 'cubed' }
 
-/** "∫₀² x² dx = 8/3" → "the integral from 0 to 2 of x squared, d x, equals 8 over 3". No LaTeX commands are read aloud. */
+/** Strip markdown formatting so TTS never speaks asterisks, backticks, hashes, or bullet characters. */
+export function stripMarkdown(input: string): string {
+  return input
+    .replace(/```[\s\S]*?```/g, (m) => m.replace(/```[a-z]*\n?|```/g, ' '))
+    .replace(/`([^`]*)`/g, '$1')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/(^|\s)\*([^*\n]+)\*(?=\s|[.,!?;:]|$)/g, '$1$2')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .replace(/^\s{0,3}[-*•]\s+/gm, '')
+    .replace(/[\*#]+/g, (m) => (m === '*' ? m : ' '))
+}
+
+/** "∫₀² x² dx = 8/3" → "the integral from 0 to 2 of x squared, d x, equals 8 over 3". No markdown or LaTeX commands read aloud. */
 export function mathToSpeech(input: string): string {
-  let s = ` ${input} `
+  let s = ` ${stripMarkdown(input)} `
   // LaTeX
   s = s.replace(/\$+/g, ' ').replace(/([\^_])\{([^{}]*)\}/g, '$1($2)')
     .replace(/\\frac\s*\{([^{}]*)\}\s*\{([^{}]*)\}/g, ' $1 over $2 ')
     .replace(/\\sqrt\s*\{([^{}]*)\}/g, ' the square root of $1 ')
+    .replace(/\\lim_?\(?([a-z])\s*(?:\\to|->|→)\s*([^)\s]+)\)?/g, ' limit as $1 approaches $2 ')
     .replace(/\\int_?\{?([^}\s^]*)\}?\^?\{?([^}\s]*)\}?/g, (_, a: string, b: string) => (a && b ? ` the integral from ${a} to ${b} of ` : ' the integral of '))
     .replace(/\\(cdot|times)/g, ' times ').replace(/\\div/g, ' divided by ').replace(/\\pm/g, ' plus or minus ')
     .replace(/\\(le|leq)/g, ' is less than or equal to ').replace(/\\(ge|geq)/g, ' is greater than or equal to ').replace(/\\ne(q)?/g, ' is not equal to ')
-    .replace(/\\(pi|theta|alpha|beta|lambda|infty)/g, (_, g: string) => ` ${g === 'infty' ? 'infinity' : g} `)
+    .replace(/\\(pi|theta|alpha|beta|lambda|infty|Omega)/g, (_, g: string) => ` ${g === 'infty' ? 'infinity' : g === 'Omega' ? 'ohms' : g} `)
     .replace(/\\(left|right|,|;|!|quad|displaystyle|mathrm|text)/g, ' ')
     .replace(/\\[a-zA-Z]+/g, ' ').replace(/[{}]/g, ' ')
   // unicode super/subscripts into ^n and plain digits
-  s = s.replace(/[²³⁴⁵⁰¹ⁿ]/g, (c) => SUPS[c]).replace(/[₀₁₂₃₄₅₆₇₈₉]+/g, (m) => `_${[...m].map((c) => SUBS[c]).join('')}`)
-  // calculus
-  s = s.replace(/∫_\(?([^\s^)]+)\)?\^\(?([^\s)]+)\)?/g, ' the integral from $1 to $2 of ').replace(/∫/g, ' the integral of ')
+  s = s.replace(/[²³⁴⁵⁶⁷⁸⁹⁰¹ⁿˣ]/g, (c) => SUPS[c]).replace(/[₀₁₂₃₄₅₆₇₈₉]+/g, (m) => `_${[...m].map((c) => SUBS[c]).join('')}`)
+  // electrical & engineering units
+  s = s.replace(/(\d+(?:\.\d+)?)\s*Ω/g, (_, n: string) => `${n} ${n === '1' ? 'ohm' : 'ohms'}`)
+    .replace(/Ω/g, ' ohms ')
+    .replace(/(\d+(?:\.\d+)?)\s*V\b/g, (_, n: string) => `${n} ${n === '1' ? 'volt' : 'volts'}`)
+    .replace(/(\d+(?:\.\d+)?)\s*A\b/g, (_, n: string) => `${n} ${n === '1' ? 'amp' : 'amps'}`)
+  // limits & calculus
+  s = s.replace(/\blim_?\(\s*([a-z])\s*(?:->|→)\s*([^)]+)\)/g, ' limit as $1 approaches $2 ')
+    .replace(/\blim\s+([a-z])\s*(?:->|→)\s*([^\s,)]+)/g, ' limit as $1 approaches $2 ')
+    .replace(/∫_\(?([^\s^)]+)\)?\^\(?([^\s)]+)\)?/g, ' the integral from $1 to $2 of ').replace(/∫/g, ' the integral of ')
     .replace(/\bd\/d([a-z])\b/g, ' d by d $1 of ').replace(/\bd([a-z])\b(?=\s*(=|$|\)|,|\.))/g, ' d $1 ')
   s = s.replace(/√\(?/g, ' the square root of ').replace(/\bsqrt\(/g, ' the square root of (')
   // powers
@@ -174,6 +214,7 @@ export async function speak(text: string, key: string, onEnd?: () => void): Prom
     u.lang = voice?.lang ?? lang
     if (voice) u.voice = voice
     u.rate = rate
+    u.pitch = 1.0
     u.onstart = () => {
       started = true
       clearTimeout(watchdog)

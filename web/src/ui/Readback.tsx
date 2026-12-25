@@ -235,7 +235,7 @@ export function ReadbackLayer({ page, view, phases, selectedRegionId, hoveredReg
   )
 }
 
-export type RegionMenuAction = 'ask' | 'read' | 'check' | 'complete' | 'solve' | 'plot' | 'problem' | 'practice' | 'close' | 'hint' | 'explain' | 'edit' | 'move' | 'delete'
+export type RegionMenuAction = 'ask' | 'read' | 'check' | 'complete' | 'solve' | 'plot' | 'problem' | 'practice' | 'close' | 'hint' | 'explain' | 'edit' | 'move' | 'delete' | 'visualize'
 
 interface MenuProps {
   page: Page
@@ -289,6 +289,7 @@ export function RegionMenu({ page, view, regionId, viewport, onAction }: MenuPro
       <button className="menu-btn strong" data-testid="menu-full" onClick={() => onAction('solve')}>Full solution</button>
       <button className="menu-btn" onClick={() => onAction('check')}><Icon.check /> Check</button>
       <button className="menu-btn" onClick={() => onAction('ask')}><Icon.ask /> Ask</button>
+      <button className="menu-btn" data-testid="menu-visualize" onClick={() => onAction('visualize')}>{/circuit|ohm|Ω|series|parallel|resistor/i.test(text) ? 'Circuit' : '3D View'}</button>
       <button className="menu-btn" data-testid="menu-edit" onClick={() => onAction('edit')}>Edit</button>
       {region.typedId && <button className="menu-btn" data-testid="menu-move" onClick={() => onAction('move')}>Move</button>}
       {region.typedId && <button className="menu-btn" data-testid="menu-delete" onClick={() => onAction('delete')}>Delete</button>}

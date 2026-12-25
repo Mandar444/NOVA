@@ -13,6 +13,19 @@ describe('maths read aloud', () => {
     expect(s).toContain('over 3')
     expect(s).toContain('the integral from 0 to 2 of')
   })
+  it('strips markdown and speaks limits, powers, and electrical units naturally', () => {
+    expect(mathToSpeech('**Step 1:** `R = 4Ω + 2Ω` gives `I = 12V / 6Ω = 2A`')).toBe('Step 1: R equals 4 ohms plus 2 ohms gives I equals 12 volts over 6 ohms equals 2 amps')
+    expect(mathToSpeech('lim_{x→0} sin(x)/x = 1')).toContain('limit as x approaches 0')
+    expect(mathToSpeech('### Divide by 5ˣ')).toBe('Divide by 5 to the power x')
+    expect(mathToSpeech('√x = 3')).toContain('square root of x equals 3')
+    expect(mathToSpeech('1V and 1Ω and 1A')).toBe('1 volt and 1 ohm and 1 amp')
+  })
+  it('prefers Natural/Online, then Google, then Samantha/Daniel voices', () => {
+    const mk = (name: string, lang = 'en-IN', localService = true) => ({ name, lang, localService, default: false, voiceURI: name }) as SpeechSynthesisVoice
+    expect(pickVoice([mk('Desktop', 'en-US'), mk('Google US English', 'en-US', false), mk('Samantha', 'en-US')], 'en-US')?.name).toBe('Google US English')
+    expect(pickVoice([mk('Google', 'en-US', false), mk('Microsoft Neerja Online (Natural)', 'en-IN', false)], 'en-IN')?.name).toBe('Microsoft Neerja Online (Natural)')
+    expect(pickVoice([mk('Generic', 'en-US', true), mk('Daniel', 'en-GB', true)], 'en-GB')?.name).toBe('Daniel')
+  })
   it('keeps ordinary words and hyphens', () => {
     expect(mathToSpeech('A well-known rule: add 1 to the power.')).toBe('A well-known rule: add 1 to the power.')
   })
@@ -33,10 +46,12 @@ describe('voice choice', () => {
 
 import { RATE_DEFAULT, speechChunks, voiceRate } from './speech'
 describe('spoken chunks and speed', () => {
-  it('splits at sentence ends, never inside a decimal', () => {
+  it('splits at sentence ends (never inside a decimal) and splits very long clauses', () => {
     expect(speechChunks('A half is 0.5. Then 2.75 is bigger! Right?')).toEqual(['A half is 0.5.', 'Then 2.75 is bigger!', 'Right?'])
+    const long = `${'word '.repeat(30)}clause one, ${'next '.repeat(30)}clause two.`
+    expect(speechChunks(long).length).toBeGreaterThan(1)
   })
-  it('starts at 0.85× and keeps a saved speed in range', () => {
+  it('starts at 0.98× and keeps a saved speed in range', () => {
     localStorage.removeItem('nova.voiceRate')
     expect(voiceRate()).toBe(RATE_DEFAULT)
     localStorage.setItem('nova.voiceRate', '0.75'); expect(voiceRate()).toBe(0.75)

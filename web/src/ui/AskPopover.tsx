@@ -85,6 +85,7 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
     return () => {
       clearTimeout(micTimer)
       session.release() // closing the panel: the microphone stops, the words stay
+      stopSpeaking() // cancel spoken explanation immediately when closing the panel
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

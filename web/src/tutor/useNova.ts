@@ -22,6 +22,7 @@ import { composeExplained } from '../handwriting/explain'
 import { blockBounds, composeLines, composeTable, moveBlock, placeBlock, placeInView, blockObstacles, type Block } from '../handwriting/blocks'
 import { composeFigure, figureText } from '../handwriting/figure'
 import { styleFromRegion } from '../handwriting/style'
+import { buildSimplerExplain, buildStepItems, type StepSessionState } from './stepLoop'
 
 export type Intent = TutorPayload['intent']
 
@@ -113,7 +114,7 @@ function isWorkingStep(page: Page, problemId: string, line: { bounds: Rect }, te
   const alongside = line.bounds.x < pr.bounds.x + pr.bounds.w + 200 && line.bounds.x + line.bounds.w > pr.bounds.x - 200
   if (!below || !alongside) return false
   // "ax + b = c" written again under "ax + b = c" is a new question, not a step
-  const start = /^s*-?d*.?d*s*[a-zθ]s*[+-]s*d+.?d*s*=s*-?d+.?d*s*$/i
+  const start = /^\s*-?\d*\.?\d*\s*[a-zθ]\s*[+-]\s*\d+\.?\d*\s*=\s*-?\d+\.?\d*\s*$/i
   if (start.test(ptext) && start.test(text)) return false
   return true
 }
@@ -151,6 +152,179 @@ export function useNova(o: Options) {
   const [clarifies, setClarifies] = useState<Record<string, PendingClarify>>({})
   const clarifyRef = useRef(clarifies)
   clarifyRef.current = clarifies
+  const [stepSession, setStepSession] = useState<StepSessionState | null>(null)
+  const stepSessionRef = useRef<StepSessionState | null>(null)
+  stepSessionRef.current = stepSession
+  // Stop synced speech & close step bar cleanly when switching notebook pages
+  useEffect(() => {
+    if (stepSessionRef.current && stepSessionRef.current.pageId !== o.pageId) {
+      stopSpeaking()
+      stepSessionRef.current = null
+      setStepSession(null)
+    }
+  }, [o.pageId])
+  const stepAnchorRef = useRef<{ x: number; y: number; w: number; h: number } | null>(null)
+  const stepStyleRef = useRef<ReturnType<typeof styleFromRegion> | null>(null)
+
+  const writeOneStepToCanvas = useCallback((sess: StepSessionState, idx: number, optsArg?: { speakIt?: boolean; silent?: boolean }) => {
+    const item = sess.steps[idx]
+    const now = page()
+    if (!item || !now || now.id !== sess.pageId) return null
+    const st = stepStyleRef.current ?? { height: 28, width: 2.2, slant: 0, seed: 11 }
+    const stepStyle = { ...st, height: st.height * 0.85, seed: st.seed + idx }
+    const view = opts.current.visibleArea?.() ?? null
+    const maxW = view && view.w >= 240 ? Math.max(240, view.w - 32) : undefined
+    const title = idx === 0 && sess.title ? sess.title : ''
+    const block = composeLines(title, [item.line], stepStyle, getLibrary(), item.ink ? [item.ink] : undefined, maxW)
+    const near = stepAnchorRef.current ?? undefined
+    const at = (view ? placeInView(now, block.w, block.h, view, near, 'below') : null)
+      ?? placeBlock(now, block.w, block.h, near, 'below')
+    const strokes = moveBlock(block, at.x, at.y)
+    const bounds = blockBounds({ strokes, w: block.w, h: block.h })
+    stepAnchorRef.current = bounds
+    const batchId = `${sess.id}:s${idx}`
+    const obj: TutorObject = {
+      id: batchId,
+      requestId: sess.id,
+      batchId,
+      anchorRegionId: sess.regionId,
+      sourceHash: sess.sourceHash,
+      createdAt: Date.now(),
+      author: 'tutor',
+      status: 'active',
+      action: { id: batchId, type: 'write_ink', anchorRegionId: sess.regionId, text: item.line, strokes, width: stepStyle.width, purpose: 'content', verified: true, tone: 'nova', colors: block.colors },
+      layout: { ...bounds, leader: false },
+      caption: item.explain,
+    }
+    const farX = bounds.x + bounds.w, farY = bounds.y + bounds.h
+    if (farX > now.width - 200 || farY > now.height - 200) {
+      opts.current.dispatch({ type: 'ensureSize', pageId: now.id, width: Math.ceil((farX + 400) / 400) * 400, height: Math.ceil((farY + 400) / 400) * 400 })
+    }
+    opts.current.dispatch({ type: 'applyTutorBatch', pageId: now.id, contentRevision: now.contentRevision, batchId, objects: [obj], turns: [], regionScoped: true })
+    if (!optsArg?.silent) opts.current.onBatchApplied(1, batchId)
+    const spoken = item.checkIn ? `${item.explain} ${item.checkIn}` : item.explain
+    if (optsArg?.speakIt !== false && (opts.current.speechEnabled || voiceRepliesOn())) {
+      void speak(spoken, `step:${sess.id}:${idx}`)
+    }
+    return { batchId, spoken }
+  }, [])
+
+  const startStepSession = useCallback((args: { id: string; pageId: string; regionId: string; sourceHash: string; title: string; problemText: string; lines: string[]; notes?: string[]; inks?: ('black' | 'blue' | 'red')[]; moves?: ({ find: string; becomes: string } | null)[]; fullExplanation?: string; style: ReturnType<typeof styleFromRegion>; anchorBounds?: Rect; speakNow?: boolean }) => {
+    const items = buildStepItems(args.lines, args.notes, args.inks, args.moves, args.fullExplanation)
+    if (items.length <= 1) return false
+    stopSpeaking()
+    stepStyleRef.current = args.style
+    stepAnchorRef.current = args.anchorBounds ?? null
+    const sess: StepSessionState = {
+      id: args.id,
+      pageId: args.pageId,
+      regionId: args.regionId,
+      sourceHash: args.sourceHash,
+      title: args.title,
+      problemText: args.problemText,
+      steps: items,
+      current: 0,
+      paused: false,
+      done: false,
+      simplerShown: {},
+      lastSpoken: '',
+      batchIds: [],
+    }
+    const wrote = writeOneStepToCanvas(sess, 0, { speakIt: args.speakNow ?? true })
+    const updated: StepSessionState = { ...sess, lastSpoken: wrote?.spoken ?? items[0].explain, batchIds: wrote ? [wrote.batchId] : [] }
+    stepSessionRef.current = updated
+    setStepSession(updated)
+    return true
+  }, [writeOneStepToCanvas])
+
+  const stepContinue = useCallback(() => {
+    const s = stepSessionRef.current
+    if (!s || s.done) return
+    const nextIdx = s.current + 1
+    if (nextIdx >= s.steps.length) {
+      const fin = { ...s, done: true, paused: false }
+      stepSessionRef.current = fin
+      setStepSession(fin)
+      return
+    }
+    const wrote = writeOneStepToCanvas(s, nextIdx, { speakIt: true })
+    const upd: StepSessionState = {
+      ...s,
+      current: nextIdx,
+      paused: false,
+      done: nextIdx >= s.steps.length - 1,
+      lastSpoken: wrote?.spoken ?? s.steps[nextIdx].explain,
+      batchIds: wrote ? [...s.batchIds, wrote.batchId] : s.batchIds,
+    }
+    stepSessionRef.current = upd
+    setStepSession(upd)
+  }, [writeOneStepToCanvas])
+
+  const stepRepeat = useCallback(() => {
+    const s = stepSessionRef.current
+    if (!s) return
+    const item = s.steps[s.current]
+    if (!item) return
+    const text = item.checkIn ? `${item.explain} ${item.checkIn}` : item.explain
+    void speak(text, `step:${s.id}:${s.current}:r${Date.now()}`)
+    const upd = { ...s, paused: false, lastSpoken: text }
+    stepSessionRef.current = upd
+    setStepSession(upd)
+  }, [])
+
+  const stepPause = useCallback(() => {
+    const s = stepSessionRef.current
+    stopSpeaking()
+    if (!s) return
+    const upd = { ...s, paused: !s.paused }
+    stepSessionRef.current = upd
+    setStepSession(upd)
+  }, [])
+
+  const stepSimpler = useCallback(() => {
+    const s = stepSessionRef.current
+    if (!s) return
+    const item = s.steps[s.current]
+    if (!item) return
+    const attempt = s.simplerShown[s.current] ?? 0
+    const prevLine = s.current > 0 ? s.steps[s.current - 1].line : s.problemText
+    const altText = buildSimplerExplain(item, prevLine, attempt)
+    void speak(altText, `step:${s.id}:${s.current}:sim${attempt}`)
+    const upd: StepSessionState = {
+      ...s,
+      paused: false,
+      simplerShown: { ...s.simplerShown, [s.current]: attempt + 1 },
+      lastSpoken: altText,
+    }
+    stepSessionRef.current = upd
+    setStepSession(upd)
+  }, [])
+
+  const stepShowAll = useCallback(() => {
+    const s = stepSessionRef.current
+    if (!s) return
+    stopSpeaking()
+    const ids = [...s.batchIds]
+    for (let i = s.current + 1; i < s.steps.length; i++) {
+      const wrote = writeOneStepToCanvas(s, i, { speakIt: false, silent: true })
+      if (wrote) ids.push(wrote.batchId)
+    }
+    const last = s.steps[s.steps.length - 1]
+    const added = Math.max(0, s.steps.length - 1 - s.current)
+    if (added > 0) opts.current.onBatchApplied(added, ids[ids.length - 1])
+    if (last && (opts.current.speechEnabled || voiceRepliesOn())) {
+      void speak(`Showing all remaining steps. Final result: ${last.line}.`, `step:${s.id}:all`)
+    }
+    const upd: StepSessionState = { ...s, current: s.steps.length - 1, paused: false, done: true, batchIds: ids, lastSpoken: last?.explain ?? s.lastSpoken }
+    stepSessionRef.current = upd
+    setStepSession(upd)
+  }, [writeOneStepToCanvas])
+
+  const stepClose = useCallback(() => {
+    stopSpeaking()
+    stepSessionRef.current = null
+    setStepSession(null)
+  }, [])
   const dropClarify = (regionId?: string) => setClarifies((prev) => { if (!regionId) return {}; if (!prev[regionId]) return prev; const n = { ...prev }; delete n[regionId]; return n })
   const solveSeq = useRef(0) // one Full-solution flow at a time: a newer request makes an older one stop before it asks
   // Full solution was asked for, but the reading needed the student's confirmation first: solve as soon as they confirm
@@ -402,6 +576,25 @@ export function useNova(o: Options) {
       // older answers for this line are cleared below; everything else NOVA wrote is an obstacle (no overlaps)
       const others = { ...now, tutorObjects: now.tutorObjects.filter((t) => !(t.anchorRegionId === regionId && t.status !== 'active')), regions: now.regions.filter((r) => r.id !== regionId) }
       for (const t of now.tutorObjects) if (t.anchorRegionId === regionId && t.status === 'active' && t.action.type === 'write_ink' && !t.id.startsWith(id)) opts.current.dispatch({ type: 'dismissTutor', pageId: now.id, id: t.id })
+      // Synchronized step-by-step tutor loop: write 1 step -> speak 1 step -> pause & check-in (never dump all steps at once).
+      if (res.steps.length > 1) {
+        const started = startStepSession({
+          id,
+          pageId: now.id,
+          regionId,
+          sourceHash,
+          title: '',
+          problemText: text,
+          lines: res.steps,
+          notes: res.notes,
+          moves: res.moves,
+          fullExplanation: res.message ?? undefined,
+          style,
+          anchorBounds: cur.bounds,
+          speakNow: true,
+        })
+        if (started) return true
+      }
       let strokes: [number, number][][]
       let colors: string[] | undefined
       let notesObj: TutorObject | undefined
@@ -889,6 +1082,29 @@ export function useNova(o: Options) {
     for (let k = 0; k < fresh.length; k++) {
       let a = fresh[k]
       if (a.type !== 'write_lines' && a.type !== 'write_table' && a.type !== 'draw_figure') continue
+      // Multi-line solution from tutor -> synchronized 1-step-at-a-time write -> speak -> check-in loop!
+      if (a.type === 'write_lines' && a.lines.length > 1 && payload.intent !== 'hint') {
+        const src0 = sourceOf(a.anchorRegionId)
+        const started = startStepSession({
+          id: `${ctx.requestId}:${k}`,
+          pageId: p.id,
+          regionId: a.anchorRegionId === 'page' ? ctx.regionId : a.anchorRegionId,
+          sourceHash: regionById.get(a.anchorRegionId)?.sourceHash ?? ctx.sourceHash,
+          title: refText && offscreen(a.anchorRegionId) ? (a.title ? `${refText}: ${a.title}` : refText) : a.title,
+          problemText: srcText ?? payload.current?.text ?? payload.problem?.text ?? '',
+          lines: a.lines,
+          inks: a.inks,
+          fullExplanation: res.explanation,
+          style: contentStyle,
+          anchorBounds: prev ?? (seen(src0) ? src0 : undefined),
+          speakNow: true,
+        })
+        if (started) {
+          fresh.splice(k, 1)
+          k--
+          continue
+        }
+      }
       if (refText && offscreen(a.anchorRegionId)) a = { ...a, title: a.title ? `${refText}: ${a.title}` : refText }
       const lines = (maxW?: number) => composeLines(a.title, (a as Extract<TutorAction, { type: 'write_lines' }>).lines, { ...contentStyle, seed: contentStyle.seed + k }, getLibrary(), (a as Extract<TutorAction, { type: 'write_lines' }>).inks, maxW)
       let block = a.type === 'draw_figure'
@@ -1030,7 +1246,8 @@ export function useNova(o: Options) {
     // asked by voice → answered aloud (unless spoken replies are muted); "always speak" reads every reply.
     // The key is the reply's turn, so its chat bubble shows Play/Stop; a blocked or failed voice leaves the text and page.
     const askedByVoice = speakReplies.current.delete(ctx.requestId)
-    if (opts.current.speechEnabled || (askedByVoice && voiceRepliesOn())) {
+    const steppedThisTurn = !!stepSessionRef.current && stepSessionRef.current.id.startsWith(ctx.requestId)
+    if (!steppedThisTurn && (opts.current.speechEnabled || (askedByVoice && voiceRepliesOn()))) {
       const sp = actions.find((a) => a.type === 'speak') as Extract<TutorAction, { type: 'speak' }> | undefined
       void speak(sp?.text ?? res.explanation, `turn:${now}`)
     }
@@ -1043,6 +1260,8 @@ export function useNova(o: Options) {
     tutorAbort.current?.abort()
     scheduler.cancelAll() // and any reading in flight: Stop ends every wait
     stopSpeaking()
+    stepSessionRef.current = null
+    setStepSession(null)
     setStatus({ state: 'idle' })
   }, [scheduler])
 
@@ -1166,7 +1385,7 @@ export function useNova(o: Options) {
   }, [])
   solveRef.current = (regionId: string) => void solveHere(regionId)
 
-  return { useLocal, reactAccepted, phases, status, setStatus, ask, readNow, contentChanged, cancel, scheduler, solveHere, localPending, answerLocal, clarifies, dropClarify, resolveClarify }
+  return { useLocal, reactAccepted, phases, status, setStatus, ask, readNow, contentChanged, cancel, scheduler, solveHere, localPending, answerLocal, clarifies, dropClarify, resolveClarify, stepSession, startStepSession, stepContinue, stepRepeat, stepPause, stepSimpler, stepShowAll, stepClose }
 }
 
 export function intentLabel(intent: Intent): string {

@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { normRect, simplify, strokeHit } from './geometry'
+import { HOLD_MOVE_PX, HOLD_SNAP_MS, snapDraftingLine, type SnappedLine } from './snapLine'
 import { drawPaper, drawStroke, toPage, type View } from './ink'
 import type { Page, Point, Rect, Tool } from './types'
 import { surfaceTarget } from './surfaceInput'
@@ -69,6 +70,15 @@ export function Workspace(p: Props) {
   const gesture = useRef<Gesture | null>(null)
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>())
   const erasing = useRef(new Set<string>())
+  const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const holdPos = useRef<{ x: number; y: number } | null>(null)
+  const snappedLine = useRef<SnappedLine | null>(null)
+  const [snapBadge, setSnapBadge] = useState<{ x: number; y: number; text: string } | null>(null)
+  const clearHold = () => {
+    clearTimeout(holdTimer.current)
+    holdTimer.current = undefined
+    holdPos.current = null
+  }
   const suppressClick = useRef<{ target: Element; expires: number } | null>(null)
   const props = useRef(p)
   props.current = p
@@ -311,6 +321,35 @@ export function Workspace(p: Props) {
         ctx.lineTo(np.x, np.y)
         ctx.stroke()
       }
+      // Draw & Hold straight-line + isometric snap (Apple Pencil / Samsung Notes style)
+      if (!holdPos.current || Math.hypot(pt.x - holdPos.current.x, pt.y - holdPos.current.y) > HOLD_MOVE_PX) {
+        snappedLine.current = null
+        setSnapBadge(null)
+        clearHold()
+        holdPos.current = { x: pt.x, y: pt.y }
+        holdTimer.current = setTimeout(() => {
+          const curG = gesture.current
+          if (!curG || curG.kind !== 'draw') return
+          const sn = snapDraftingLine(curG.points)
+          if (!sn) return
+          snappedLine.current = sn
+          clearLive()
+          const c2 = liveCtx()
+          c2.strokeStyle = props.current.colour
+          c2.lineWidth = props.current.width
+          c2.lineCap = 'round'
+          c2.beginPath()
+          c2.moveTo(sn.start.x, sn.start.y)
+          c2.lineTo(sn.end.x, sn.end.y)
+          c2.stroke()
+          const v = props.current.view
+          setSnapBadge({
+            x: v.tx + ((sn.start.x + sn.end.x) / 2) * v.scale,
+            y: v.ty + ((sn.start.y + sn.end.y) / 2) * v.scale - 22,
+            text: sn.label,
+          })
+        }, HOLD_SNAP_MS)
+      }
     } else if (g.kind === 'erase') {
       for (const ce of events.length ? events : [e.nativeEvent]) {
         const lp = local(ce)
@@ -368,14 +407,21 @@ export function Workspace(p: Props) {
     if (suppressClick.current) suppressClick.current.expires = Date.now() + 600
     release(e.pointerId)
     if (g.kind === 'draw') {
-      if (!cancelled && g.points.length) {
+      clearHold()
+      const sn = snappedLine.current
+      snappedLine.current = null
+      if (!cancelled && sn) {
+        props.current.onCommitStroke([sn.start, sn.end])
+        setTimeout(() => setSnapBadge(null), 1600)
+      } else if (!cancelled && g.points.length) {
+        setSnapBadge(null)
         // A fast finger stroke may have no move at its final position.
         const pt = local(e), end = toPage(props.current.view, pt.x, pt.y)
         const last = g.points[g.points.length - 1]
         if (end.x !== last.x || end.y !== last.y) g.points.push({ ...end, pressure: last.pressure })
         props.current.onCommitStroke(simplify(g.points))
       }
-      else clearLive()
+      else { setSnapBadge(null); clearLive() }
       props.current.onPenUp()
     } else if (g.kind === 'erase') {
       const ids = [...g.ids]
@@ -450,6 +496,14 @@ export function Workspace(p: Props) {
         {p.pageLayer}
       </div>
       <div className="layer overlay">{p.screenLayer}</div>
+      {snapBadge && (
+        <div
+          className="snap-badge"
+          style={{ position: 'absolute', left: snapBadge.x, top: Math.max(8, snapBadge.y), transform: 'translate(-50%, -100%)', pointerEvents: 'none', zIndex: 25, background: '#0f172a', color: '#fff', fontSize: 11.5, fontWeight: 600, padding: '2px 8px', borderRadius: 999 }}
+        >
+          {snapBadge.text}
+        </div>
+      )}
     </div>
   )
 }

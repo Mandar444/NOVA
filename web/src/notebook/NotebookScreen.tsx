@@ -33,6 +33,11 @@ import { PracticeDialog } from '../ui/PracticeDialog'
 import { FirstRun } from '../ui/FirstRun'
 import { downloadBlob, pageHasContent, printPng, renderPagePng, safeName, sharePng } from '../storage/share'
 import { isWeak, progress } from '../tutor/topics'
+import { StepTutorBar } from '../ui/StepTutorBar'
+import { VisualizePanel } from '../viz/VisualizePanel'
+import { parseNaturalViz, suggestVizFromText, type EngShape, type VizConfig } from '../viz/vizConfig'
+import { buildSixViewNotebookStrokes } from '../viz/orthoInk'
+import { getLibrary } from '../handwriting/library'
 
 export type SaveStatus = 'saved' | 'saving' | 'error'
 
@@ -138,6 +143,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const setLesson = (l: Lesson | null) => { saveLesson(pageId, l); setLessonState(l) }
   const [typeFor, setTypeFor] = useState<{ regionId: string; text: string } | null>(null) // "Type the expression" for a line
   const [askAbout, setAskAbout] = useState<string | null>(null) // line the conversation is about (null = whole page)
+  const [vizOpen, setVizOpen] = useState(false)
+  const [vizInitial, setVizInitial] = useState<VizConfig | null>(null)
   const [pagesOpen, setPagesOpen] = useState(false)
   const [historyOpen, setHistoryOpen] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
@@ -493,6 +500,45 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const askFromPanel = (intent: Intent, question: string, o?: { voice?: boolean }) => {
     // asked by voice → NOVA answers out loud too (typed questions stay silent unless "always speak" is on)
     const lessonAnchor = () => ({ x: (-view.tx + 60) / view.scale, y: (-view.ty + 130) / view.scale, w: 10, h: 10 })
+    // Natural 3D / Engineering / Electrical circuit requests inside normal chat/voice open the interactive lab directly!
+    const nv = parseNaturalViz(question)
+    if (nv) {
+      setVizInitial(nv.config)
+      setVizOpen(true)
+      const nowAt = Date.now()
+      const regionId = selected && page.regions.some((r) => r.id === selected) ? selected : undefined
+      const selReg = regionId ? page.regions.find((r) => r.id === regionId) : undefined
+      // For circuit calculation requests, launch the synchronized write-1-step -> speak-1-step -> check-in loop right on canvas!
+      if (nv.steps) {
+        nova.startStepSession({
+          id: `viz:${nowAt}`,
+          pageId,
+          regionId: regionId ?? 'page',
+          sourceHash: selReg?.sourceHash ?? 'viz',
+          title: nv.steps.title,
+          problemText: nv.steps.title,
+          lines: nv.steps.lines,
+          notes: nv.steps.notes,
+          style: { height: 28, width: 2.2, slant: 0, seed: 19 },
+          anchorBounds: selReg?.bounds,
+          speakNow: true,
+        })
+      }
+      if (!nv.alsoAskTutor) {
+        dispatch({
+          type: 'applyTutorBatch',
+          pageId,
+          contentRevision: page.contentRevision,
+          batchId: `viz-msg:${nowAt}`,
+          objects: [],
+          turns: [
+            { role: 'student', text: question, at: nowAt },
+            { role: 'tutor', text: nv.summary, at: nowAt + 1 },
+          ],
+        })
+        return
+      }
+    }
     // an explicit "teach me X" wins over an old line attachment: it is a new lesson, not a question about that line —
     // no reading of the line, no recovery card; the student's ink stays as it is
     const newTopic = intent === 'ask' ? lessonTopic(question) : null
@@ -544,6 +590,14 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     if (!selected) return
     if (a === 'close') return setSelected(null)
     if (a === 'ask') return openAsk()
+    if (a === 'visualize') {
+      const t = readingText(page.readings[selected]) ?? ''
+      const sug = parseNaturalViz(t)?.config ?? suggestVizFromText(t)?.config ?? { visualizationType: 'engineering_3d', shape: 'l_block', projection: 'isometric', showEdges: true, showDims: true }
+      setVizInitial(sug)
+      setVizOpen(true)
+      toast('Interactive view opened beside your drawing.')
+      return
+    }
     if (a === 'read') return void nova.readNow(selected).catch((e) => toast((e as Error).message))
     if (a === 'problem') {
       dispatch({ type: 'setProblem', pageId, regionId: selected })
@@ -939,6 +993,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
                 <button className={`ob-seg ${testOpen ? 'on' : ''}`} aria-pressed={testOpen} onClick={() => { if (ask && testOpen && sideTab === 'ask') setSideTab('test'); else setTestOpen((v) => !v) }}><Icon.check /> Test</button>
               )}
               <button className={`ob-icon ${historyOpen ? 'on' : ''}`} aria-label="History" title="NOVA history" onClick={() => setHistoryOpen((v) => !v)}><Icon.clock /></button>
+              <button data-testid="visualize-btn" className={`ob-seg ${vizOpen ? 'on' : ''}`} aria-pressed={vizOpen} onClick={() => { setVizInitial(suggestVizFromText(selected ? readingText(page.readings[selected]) : null)?.config ?? null); setVizOpen((v) => !v) }}>Visualize</button>
               <button className="ob-ask" onClick={() => openAsk(false)}><Icon.chat /> Ask NOVA</button>
               <div className="anchor-rel">
                 <button className="ob-icon" aria-label="More" title="More" onClick={(e) => { e.stopPropagation(); setMenu(menu === 'overflow' || menu === 'page' ? null : 'overflow') }}><Icon.more /></button>
@@ -1220,6 +1275,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
                 {inkPopover.props.children}
                 <hr />
                 <button className="menu-item" onClick={() => { toggleAssist(); setMenu(null) }}>Assist: {settings.assist ? 'on' : 'off'}</button>
+                <button className="menu-item" onClick={() => { setVizInitial(suggestVizFromText(selected ? readingText(page.readings[selected]) : null)?.config ?? null); setVizOpen(true); setMenu(null) }}>Visualize (3D & Circuits)</button>
                 {testsList.length > 0 && <button className="menu-item" onClick={() => { setTestOpen(true); setMenu(null) }}>Test / practice sheet</button>}
                 <button className="menu-item" onClick={() => { setPagesOpen(true); setMenu(null) }}>Pages</button>
                 <button className="menu-item" onClick={() => { setHistoryOpen(true); setMenu(null) }}>NOVA history</button>
@@ -1247,6 +1303,84 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
 
       {ask && (phone || focus) && askPanel(false)}
       {dictate && !ask && (phone || focus) && dictatePanel(false)}
+      {(() => {
+        const sug = !vizOpen && selected ? suggestVizFromText(readingText(page.readings[selected])) : null
+        return sug ? (
+          <button
+            className="viz-suggest-pill"
+            data-testid="viz-suggest-pill"
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => { setVizInitial(sug.config); setVizOpen(true) }}
+          >
+            ◆ {sug.label}
+          </button>
+        ) : null
+      })()}
+      {nova.stepSession && !focus && (
+        <StepTutorBar
+          session={nova.stepSession}
+          onContinue={nova.stepContinue}
+          onPause={nova.stepPause}
+          onRepeat={nova.stepRepeat}
+          onSimpler={nova.stepSimpler}
+          onShowAll={nova.stepShowAll}
+          onClose={nova.stepClose}
+        />
+      )}
+      {vizOpen && (
+        <VisualizePanel
+          key={JSON.stringify(vizInitial ?? 'default')}
+          initial={vizInitial}
+          onClose={() => setVizOpen(false)}
+          onAskTutor={(prompt) => {
+            if (prompt.endsWith(': ')) {
+              setAsk({ mic: false, key: Date.now(), text: prompt })
+              setSideTab('ask')
+            } else {
+              setAsk((prev) => prev ?? { mic: false, key: Date.now() })
+              setSideTab('ask')
+              askFromPanel('ask', prompt)
+            }
+          }}
+          onStampSixViews={(shape: EngShape) => {
+            const selReg = selected ? page.regions.find((r) => r.id === selected) : undefined
+            const ox = selReg ? selReg.bounds.x : Math.max(40, (-view.tx + 80) / view.scale)
+            const oy = selReg ? selReg.bounds.y + selReg.bounds.h + 44 : Math.max(120, (-view.ty + 140) / view.scale)
+            const out = buildSixViewNotebookStrokes(shape, ox, oy, getLibrary())
+            const batchId = `ortho6:${Date.now()}`
+            const labelText = out.labels.map((l) => l.text).join(' · ')
+            const obj: TutorObject = {
+              id: batchId,
+              requestId: batchId,
+              batchId,
+              anchorRegionId: selReg?.id ?? 'page',
+              sourceHash: selReg?.sourceHash ?? 'ortho6',
+              createdAt: Date.now(),
+              author: 'tutor',
+              status: 'active',
+              action: {
+                id: batchId,
+                type: 'write_ink',
+                anchorRegionId: selReg?.id ?? 'page',
+                text: `${out.title} — ${labelText}`,
+                strokes: out.strokes,
+                colors: out.colors,
+                width: 2.0,
+                purpose: 'content',
+                verified: true,
+                tone: 'nova',
+              },
+              layout: { x: ox, y: oy, w: out.width, h: out.height, leader: false },
+              caption: `${out.title} (${labelText})`,
+            }
+            if (ox + out.width > page.width - 100 || oy + out.height > page.height - 100) {
+              dispatch({ type: 'ensureSize', pageId, width: Math.ceil((ox + out.width + 200) / 400) * 400, height: Math.ceil((oy + out.height + 200) / 400) * 400 })
+            }
+            dispatch({ type: 'applyTutorBatch', pageId, contentRevision: page.contentRevision, batchId, objects: [obj], turns: [] })
+            toast(`Drew all 6 orthographic views on page (${labelText}).`, { label: 'Undo', fn: () => undoBatch(batchId) })
+          }}
+        />
+      )}
       {sheet && <ObjectSheet obj={sheet} onClose={() => setSheet(null)} />}
       {paper.busy && !(testOpen && activeTest) && (
         <div className="busy-banner" role="status"><span className="spinner" />{paper.busy}</div>
