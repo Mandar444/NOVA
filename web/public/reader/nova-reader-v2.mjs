@@ -110,16 +110,18 @@ export function loadModel(meta, buffer) {
     for (let c = 0; c < C; c++) for (let r = 0; r < h2; r++) for (let k = 0; k < w2; k++) { const i = c * H * Wd + 2 * r * Wd + 2 * k; y[(c * h2 + r) * w2 + k] = Math.max(x[i], x[i + 1], x[i + Wd], x[i + Wd + 1]) }
     return y
   }
-  const K = meta.classes.length, IN = 1024 + NX
+  const K = meta.classes.length
+  const C1 = W['c1.bias'].length, C2 = W['c2.bias'].length, C3 = W['c3.bias'].length, H1 = W['f1.bias'].length
+  const FLAT = C3 * 4 * 4, IN = FLAT + NX
   function forward(img, extra) {
-    let x = pool(conv(img, 1, 32, 32, W['c1.weight'], W['c1.bias'], 16), 16, 32, 32)
-    x = pool(conv(x, 16, 16, 16, W['c2.weight'], W['c2.bias'], 32), 32, 16, 16)
-    x = pool(conv(x, 32, 8, 8, W['c3.weight'], W['c3.bias'], 64), 64, 8, 8)
-    const inp = new Float32Array(IN); inp.set(x); for (let i = 0; i < NX; i++) inp[1024 + i] = extra[i]
-    const h = new Float32Array(64), w1 = W['f1.weight'], b1 = W['f1.bias']
-    for (let o = 0; o < 64; o++) { let s = b1[o]; for (let i = 0; i < IN; i++) s += w1[o * IN + i] * inp[i]; h[o] = s > 0 ? s : 0 }
+    let x = pool(conv(img, 1, 32, 32, W['c1.weight'], W['c1.bias'], C1), C1, 32, 32)
+    x = pool(conv(x, C1, 16, 16, W['c2.weight'], W['c2.bias'], C2), C2, 16, 16)
+    x = pool(conv(x, C2, 8, 8, W['c3.weight'], W['c3.bias'], C3), C3, 8, 8)
+    const inp = new Float32Array(IN); inp.set(x); for (let i = 0; i < NX; i++) inp[FLAT + i] = extra[i]
+    const h = new Float32Array(H1), w1 = W['f1.weight'], b1 = W['f1.bias']
+    for (let o = 0; o < H1; o++) { let s = b1[o]; for (let i = 0; i < IN; i++) s += w1[o * IN + i] * inp[i]; h[o] = s > 0 ? s : 0 }
     const z = new Float32Array(K), w2 = W['f2.weight'], b2 = W['f2.bias']
-    for (let o = 0; o < K; o++) { let s = b2[o]; for (let i = 0; i < 64; i++) s += w2[o * 64 + i] * h[i]; z[o] = s }
+    for (let o = 0; o < K; o++) { let s = b2[o]; for (let i = 0; i < H1; i++) s += w2[o * H1 + i] * h[i]; z[o] = s }
     let m = -Infinity; for (const v of z) m = Math.max(m, v)
     let sum = 0; const p = new Float32Array(K)
     for (let o = 0; o < K; o++) { p[o] = Math.exp(z[o] - m); sum += p[o] }

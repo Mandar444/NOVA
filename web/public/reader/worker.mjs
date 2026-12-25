@@ -31,7 +31,7 @@ function gate(r, strokes, meta) {
   const { H, base } = lineGeometry(groups)
   for (const t of r.tokens) {
     if (!LOCAL_OK.has(t.label)) { why.push(`symbol "${t.label}" not in the reliable set`); break }
-    if (t.p < 0.9) { why.push(`symbol "${t.label}" at ${t.p.toFixed(2)} < 0.90`); break }
+    if (t.p < 0.92) { why.push(`symbol "${t.label}" at ${t.p.toFixed(2)} < 0.92`); break }
     if (/[0-9]/.test(t.label) && t.bbox.h < 0.5 * H) { why.push('a digit much smaller than the line (could be . or ,)'); break }
     if (/[0-9]/.test(t.label) && t.bbox.maxy < base - 0.55 * H) { why.push('a raised symbol (possible superscript)'); break }
     if (t.bbox.w > 1.6 * H || t.strokeIdx.length > 3) { why.push('a group that may be several symbols merged'); break }
