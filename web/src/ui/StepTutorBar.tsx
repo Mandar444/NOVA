@@ -5,6 +5,7 @@ import type { StepSessionState } from '../tutor/stepLoop'
 
 interface Props {
   session: StepSessionState
+  askOpen?: boolean
   onContinue: () => void
   onPause: () => void
   onRepeat: () => void
@@ -14,7 +15,7 @@ interface Props {
   onClose: () => void
 }
 
-export function StepTutorBar({ session, onContinue, onPause, onRepeat, onSimpler, onShowAll, onAskDoubt, onClose }: Props) {
+export function StepTutorBar({ session, askOpen, onContinue, onPause, onRepeat, onSimpler, onShowAll, onAskDoubt, onClose }: Props) {
   const [doubt, setDoubt] = useState('')
   const step = session.steps[session.current]
   if (!step) return null
@@ -30,7 +31,7 @@ export function StepTutorBar({ session, onContinue, onPause, onRepeat, onSimpler
   }
 
   return (
-    <div className="step-tutor-bar" data-testid="step-tutor-bar" role="region" aria-label="Step-by-step tutor" onPointerDown={(e) => e.stopPropagation()}>
+    <div className={`step-tutor-bar${askOpen ? ' ask-open' : ''}`} data-testid="step-tutor-bar" role="region" aria-label="Step-by-step tutor" onPointerDown={(e) => e.stopPropagation()}>
       <div className="step-tutor-head">
         <span className="step-tutor-badge">Step {num} of {total}</span>
         <span className="step-tutor-dots" aria-hidden="true">

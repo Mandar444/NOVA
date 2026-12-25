@@ -72,17 +72,38 @@ export function HistoryDrawer({ turns, onClose }: { turns: { role: string; text:
   )
 }
 
-export function ObjectSheet({ obj, onClose }: { obj: TutorObject; onClose: () => void }) {
+export function ObjectSheet({ obj, onClose, onAskAbout }: { obj: TutorObject; onClose: () => void; onAskAbout?: (text: string) => void }) {
   const a = obj.action
+  const askText = a.type === 'write_ink' || a.type === 'add_note' || a.type === 'speak' ? a.text : a.type === 'write_equation' ? a.expression : obj.caption ?? ''
+  const askLines = (a.type === 'add_note' || a.type === 'speak' || a.type === 'write_ink') ? a.text.split('\n').map((l) => l.trim()).filter(Boolean) : []
+  const askSelection = () => {
+    const picked = window.getSelection?.()?.toString().trim()
+    onAskAbout?.(picked && picked.length >= 2 ? picked : askText)
+  }
   return (
     <div className="sheet-backdrop" onClick={onClose}>
       <div className="sheet big" onClick={(e) => e.stopPropagation()} role="dialog" aria-label="NOVA note">
         <div className="ask-head">
           <span className="tutor-label">NOVA{obj.status === 'stale' ? ' · outdated' : ''}</span>
           <span className="spacer" />
+          {onAskAbout && askText && <button className="btn sm primary" onClick={askSelection}>Ask NOVA about selection</button>}
           <button className="icon-btn sm" aria-label="Close" onClick={onClose}><Icon.close /></button>
         </div>
-        {(a.type === 'add_note' || a.type === 'speak') && <p className="sheet-text">{a.text}</p>}
+        {askLines.length > 1 ? (
+          <div className="sheet-lines">
+            <p className="sheet-hint">Tap any line below — or highlight text — to ask NOVA about that exact part.</p>
+            {askLines.map((line, i) => (
+              <div key={i} className="sheet-line-row">
+                <span className="sheet-line-text">{line}</span>
+                {onAskAbout && (
+                  <button className="sheet-line-ask" onClick={() => onAskAbout(line)} aria-label={`Ask NOVA about: ${line}`}>Ask?</button>
+                )}
+              </div>
+            ))}
+          </div>
+        ) : (a.type === 'add_note' || a.type === 'speak' || a.type === 'write_ink') ? (
+          <p className="sheet-text">{a.text}</p>
+        ) : null}
         {a.type === 'write_equation' && <div className="sheet-eq" dangerouslySetInnerHTML={{ __html: katex.renderToString(plainToTex(a.expression), { throwOnError: false, trust: false }) }} />}
         {a.type === 'draw_groups' && (
           <div className="groups"><div className="group-row">{a.groups.map((g, i) => <div key={i} className="group-box">{g}</div>)}</div><div className="group-caption">{a.caption}</div></div>

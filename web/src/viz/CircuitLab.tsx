@@ -69,7 +69,7 @@ export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor, onStam
 
   return (
     <div className="circuit-lab" data-testid="circuit-lab">
-      <div className="viz-caption" style={{ background: '#f1f5f9', padding: '5px 8px', borderRadius: 8 }}>
+      <div className="circuit-guide">
         <b>Quick guide:</b> Pick a circuit type (or flip the switch on <b>Bulb + Meter</b>), edit <b>V</b> &amp; <b>Ω</b> below to watch current live, then tap <b>Draw Calculation on Page</b>.
       </div>
       <div className="viz-row">

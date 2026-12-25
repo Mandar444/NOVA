@@ -244,6 +244,23 @@ async def interpret_math(req: InterpretMathRequest, request: Request) -> dict:
     return await _until_disconnect(request, dictation.interpret(req.transcript[:600], req.attempt[:200], rid), rid)
 
 
+class CircuitReadRequest(BaseModel):
+    requestId: UUID
+    imagePng: str
+
+
+@router.post("/circuit/read")
+async def circuit_read(req: CircuitReadRequest, request: Request) -> dict:
+    """Read a hand-drawn circuit diagram via BharatCode Vision -> validated Netlist JSON (never math letter OCR)."""
+    from ..circuit_vision import read_circuit_image
+
+    rid = str(req.requestId)
+    if not req.imagePng.strip():
+        raise ApiError("INVALID_INPUT", "Draw a circuit first.", rid, retryable=False)
+    b64 = req.imagePng.split(",", 1)[-1].strip()
+    return await _until_disconnect(request, read_circuit_image(b64, rid), rid)
+
+
 @router.get("/health")
 async def health() -> dict[str, Literal["ok"]]:
     return {"status": "ok"}

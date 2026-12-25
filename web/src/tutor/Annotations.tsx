@@ -61,23 +61,26 @@ export function PlotView({ plot, w, h }: { plot: PlotData; w: number; h: number 
         <clipPath id={clipId}>
           <rect x={pad} y={pad} width={w - 2 * pad} height={h - 2 * pad} />
         </clipPath>
+        <marker id={`${clipId}-arr`} viewBox="0 0 10 10" refX="7" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+          <path d="M 0 1 L 8 5 L 0 9 z" fill="#1e293b" />
+        </marker>
       </defs>
       {ticks(plot.xMin, plot.xMax).map((t) => (
         <g key={`x${t}`}>
-          <line x1={X(t)} x2={X(t)} y1={pad} y2={h - pad} className="plot-grid" />
-          {t !== 0 && <text x={X(t)} y={Math.min(h - pad + 14, y0 + 14)} className="plot-tick" textAnchor="middle">{t}</text>}
+          <line x1={X(t)} x2={X(t)} y1={y0 - 4} y2={y0 + 4} stroke="#334155" strokeWidth="1.2" />
+          {t !== 0 && <text x={X(t)} y={Math.min(h - pad + 14, y0 + 15)} className="plot-tick" textAnchor="middle">{t}</text>}
         </g>
       ))}
       {ticks(yLo, yHi).map((t) => (
         <g key={`y${t}`}>
-          <line x1={pad} x2={w - pad} y1={Y(t)} y2={Y(t)} className="plot-grid" />
-          {t !== 0 && <text x={Math.max(pad + 18, x0 - 4)} y={Y(t) + 4} className="plot-tick" textAnchor="end">{t}</text>}
+          <line x1={x0 - 4} x2={x0 + 4} y1={Y(t)} y2={Y(t)} stroke="#334155" strokeWidth="1.2" />
+          {t !== 0 && <text x={Math.max(pad + 18, x0 - 6)} y={Y(t) + 4} className="plot-tick" textAnchor="end">{t}</text>}
         </g>
       ))}
-      <line x1={pad} x2={w - pad} y1={y0} y2={y0} className="plot-axis" />
-      <line x1={x0} x2={x0} y1={pad} y2={h - pad} className="plot-axis" />
-      <text x={w - pad + 4} y={y0 + 4} className="plot-label">x</text>
-      <text x={x0 + 4} y={pad - 6} className="plot-label">y</text>
+      <line x1={pad - 6} x2={w - pad + 8} y1={y0} y2={y0} className="plot-axis ink-axis" markerStart={`url(#${clipId}-arr)`} markerEnd={`url(#${clipId}-arr)`} />
+      <line x1={x0} x2={x0} y1={h - pad + 6} y2={pad - 8} className="plot-axis ink-axis" markerStart={`url(#${clipId}-arr)`} markerEnd={`url(#${clipId}-arr)`} />
+      <text x={w - pad + 12} y={y0 + 4} className="plot-label">x</text>
+      <text x={x0 + 8} y={pad - 10} className="plot-label">y</text>
       <g clipPath={`url(#${clipId})`}>
         {plot.shade && (() => {
           // the area between the curve and the x-axis from shade.from to shade.to
@@ -176,14 +179,21 @@ export function TutorLayer({ page, regionBounds, speechEnabled, onDismiss, onPla
         const a = t.action
         if (a.type === 'write_ink') {
           if (t.id.endsWith(':why')) return null // the step notes belong to the solution; it carries the tag
+          const isLong = a.purpose !== 'mark' && a.text.trim().length >= 3
+          const tagX = a.purpose === 'completion' && a.text.includes('\n') ? t.layout.x - 6 : t.layout.x + t.layout.w + 6
+          const tagY = a.purpose === 'completion' && a.text.includes('\n') ? t.layout.y - 22 : t.layout.y + Math.max(0, t.layout.h / 2 - 11)
           const tag = (
-            <button key={t.id} className={`ink-tag tone-${a.tone} ${t.status}`} style={a.purpose === 'completion' && a.text.includes('\n')
-              ? { left: t.layout.x - 6, top: t.layout.y - 22 } // a worked solution: tag its top-left corner, clear of the notes beside it
-              : { left: t.layout.x + t.layout.w + 6, top: t.layout.y + Math.max(0, t.layout.h / 2 - 11) }}
+            <button key={t.id} className={`ink-tag tone-${a.tone} ${t.status}`} style={{ left: tagX, top: tagY }}
               onPointerDown={stop} onClick={() => onDismiss(t.id)} title={t.status === 'stale' ? 'Outdated: your line changed. Tap to remove.' : 'Written by NOVA. Tap to remove.'}>
               NOVA
             </button>
           )
+          const askBtn = isLong && t.status === 'active' ? (
+            <button key={`${t.id}:ask`} className="ink-ask-tag" style={{ left: tagX + 44, top: tagY }}
+              onPointerDown={stop} onClick={() => onOpen(t)} title="Open this solution and ask NOVA about any line">
+              Ask?
+            </button>
+          ) : null
           // a wrong mark carries the engine's instant rule-based hint: one short line beside the ✗, never over the work
           const hint = a.purpose === 'mark' && a.tone === 'wrong' && t.caption && t.status === 'active' ? t.caption : null
           return hint ? (
@@ -191,6 +201,8 @@ export function TutorLayer({ page, regionBounds, speechEnabled, onDismiss, onPla
               {tag}
               <div className="ink-hint" data-testid="ink-hint" style={{ left: t.layout.x + t.layout.w + 56, top: t.layout.y + Math.max(0, t.layout.h / 2 - 11) }}>{hint}</div>
             </span>
+          ) : askBtn ? (
+            <span key={t.id}>{tag}{askBtn}</span>
           ) : tag
         }
         if (a.type === 'highlight_region') {

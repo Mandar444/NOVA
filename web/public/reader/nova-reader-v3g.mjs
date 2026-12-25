@@ -80,7 +80,7 @@ export function readLine(model, strokes, answers = {}, cfg = {}) {
     const ranked = classifyGroup(model, g, geo, single)
     const pOf = (l) => ranked.find((r) => r.label === l)?.p ?? 0
     res.tokens.push({ label: ranked[0].label, p: ranked[0].p, alternatives: ranked.filter((r) => r.p >= 0.1).slice(0, 3), bbox: g.bbox, strokeIdx: g.strokeIdx,
-      pCross: pOf('×') + pOf('x'), pUnk: pOf('unk'), p1: pOf('1'), pSlash: pOf('/') })
+      pCross: pOf('×') + pOf('x'), pUnk: pOf('unk'), p1: pOf('1'), pSlash: pOf('/'), resolvedBy: undefined })
   }
   for (const t of res.tokens) {
     if (t.bbox.h > 1.9 * H && !['(', ')', '/'].includes(t.label)) { res.reason = 'a symbol is much taller than the line (stacked fraction?)'; return res }
@@ -94,16 +94,23 @@ export function readLine(model, strokes, answers = {}, cfg = {}) {
     res.reason = refuse.label === ',' ? 'commas (lists) are not arithmetic NOVA evaluates' : 'a symbol NOVA cannot read yet (shown as □)'
     return res
   }
+  const hasOtherVar = res.tokens.some((tk) => /^[a-wyzπ]$/.test(tk.label) && tk.p >= conf)
+  const trailingEq = res.tokens.length >= 4 && res.tokens[res.tokens.length - 1].label === '='
+  const CANNOT_BEFORE_MUL = new Set(['(', '=', '+', '-', '÷', '/'])
+  const CANNOT_AFTER_MUL = new Set([')', '=', '+', '-', '÷', '/'])
   res.tokens.forEach((t, i) => {
     if (t.resolvedBy === 'student') return
     if ((t.label === '×' || t.label === 'x') && t.pCross >= conf) {
-      // A cross between digits can still be the student's variable x. Arithmetic plausibility must
-      // never rewrite the literal prediction. Only an explicit student choice settles this pair.
-      t.crossAmbiguous = true
+      const prev = res.tokens[i - 1], next = res.tokens[i + 1]
+      const mustBeVar = !prev || CANNOT_BEFORE_MUL.has(prev.label) || !next || CANNOT_AFTER_MUL.has(next.label)
+      const isPlainMul = trailingEq && !hasOtherVar && prev && (DIGITS.includes(prev.label) || prev.label === ')') && next && (DIGITS.includes(next.label) || next.label === '(')
+      if (mustBeVar) { t.label = 'x'; t.resolvedBy = 'context'; t.crossAmbiguous = false }
+      else if (isPlainMul) { t.label = '×'; t.resolvedBy = 'context'; t.crossAmbiguous = false }
+      else { t.crossAmbiguous = true }
     }
   })
   for (const [i, t] of res.tokens.entries()) {
-    if (t.resolvedBy === 'student') continue
+    if (t.resolvedBy === 'student' || t.resolvedBy === 'context') continue
     const prev = res.tokens[i - 1], next = res.tokens[i + 1]
     const operandL = prev && (DIGITS.includes(prev.label) || prev.label === ')')
     const operandR = next && (DIGITS.includes(next.label) || next.label === '(')

@@ -104,7 +104,7 @@ export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews, 
                 </label>
               </div>
             )}
-            <div className="viz-caption">{curShape.summary} · OrthographicCamera · Active view: <b>{projection}</b></div>
+            <div className="viz-caption">{shape === 'custom' ? `Your Sketch — constant-depth prism extrusion (Depth = ${customDepth} mm; unseen slopes/cuts need a preset block)` : curShape.summary} · OrthographicCamera · Active view: <b>{projection}</b></div>
             <div className="viz-chips" role="group" aria-label="Engineering 3D tutor actions">
               <button className="chip sm" onClick={() => { setProjection('front'); onAskTutor(`Viewing the Front View (orthographic) of ${curShape.label}. Explain what edges and surfaces are visible in this projection.`) }}>Show Front View</button>
               <button className="chip sm" onClick={() => { setProjection('top'); onAskTutor(`Viewing the Top View (orthographic) of ${curShape.label}. Explain what edges and surfaces are visible in this projection.`) }}>Show Top View</button>

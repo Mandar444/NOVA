@@ -208,7 +208,7 @@ code { font-family: var(--mono); font-size: 12.5px; background: var(--line-soft)
 .region-box { position: absolute; border: 1.5px dashed transparent; border-radius: 10px; }
 .region-box.selected { border-color: var(--nova); background: rgba(43, 89, 195, 0.035); }
 .problem-tag { position: absolute; top: -22px; left: 0; font-family: var(--serif); font-style: italic; font-size: 16px; color: var(--ink-2); }
-.region-menu { position: absolute; z-index: 5; display: flex; gap: 2px; background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow-2); padding: 3px; }
+.region-menu { position: absolute; z-index: 5; display: flex; flex-wrap: wrap; max-width: calc(100vw - 16px); gap: 2px; background: var(--surface); border: 1px solid var(--rule); border-radius: 12px; box-shadow: var(--shadow-2); padding: 3px; }
 .menu-btn { display: inline-flex; align-items: center; gap: 5px; height: 36px; padding: 0 11px; border: 0; background: transparent; border-radius: 9px; font-size: 13px; font-weight: 500; white-space: nowrap; }
 .menu-btn svg { width: 15px; height: 15px; }
 .menu-btn:hover { background: var(--nova-soft); color: var(--nova-deep); }
@@ -244,7 +244,7 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
 .icon-btn.recording { color: var(--red); background: var(--red-soft); }
 
 /* ---------------------------------------------------------------- Ask NOVA: a conversation in the margin */
-.ask-panel { position: absolute; z-index: 25; right: 16px; bottom: 16px; width: 400px; max-height: min(620px, calc(100% - 140px)); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--rule); border-radius: 18px; box-shadow: var(--shadow-2); overflow: hidden; }
+.ask-panel { position: absolute; z-index: 25; right: 16px; top: 68px; bottom: 16px; width: min(400px, calc(100vw - 32px)); max-height: calc(100% - 84px); display: flex; flex-direction: column; background: var(--surface); border: 1px solid var(--rule); border-radius: 18px; box-shadow: var(--shadow-2); overflow: hidden; }
 .ask-panel.sheet-mode { position: fixed; left: 0; right: 0; bottom: 0; width: auto; max-height: 62vh; border-radius: 18px 18px 0 0; padding-bottom: env(safe-area-inset-bottom); }
 .ask-head { display: flex; align-items: center; gap: 8px; padding: 12px 12px 6px 16px; }
 .ask-title { font-family: var(--serif); font-size: 22px; }
@@ -428,6 +428,7 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
 
 /* ---------------------------------------------------------------- synchronized step-by-step tutor bar */
 .step-tutor-bar { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 38; width: min(560px, calc(100vw - 24px)); background: #fff; border: 1px solid var(--rule-2); border-radius: 16px; box-shadow: 0 12px 32px rgba(15, 23, 42, 0.14); padding: 12px 14px; display: flex; flex-direction: column; gap: 6px; }
+.step-tutor-bar.ask-open { left: 16px; transform: none; width: min(460px, calc(100vw - 444px)); }
 .step-tutor-head { display: flex; align-items: center; gap: 10px; }
 .step-tutor-badge { font-size: 12px; font-weight: 700; color: var(--nova); background: #eef2ff; padding: 2px 9px; border-radius: 999px; }
 .step-tutor-dots { display: inline-flex; gap: 5px; flex: 1; }
@@ -438,37 +439,40 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
 .step-tutor-line { font-family: var(--mono); font-size: 15px; font-weight: 600; color: var(--ink); }
 .step-tutor-say { font-size: 13px; line-height: 1.4; color: var(--ink-2); }
 .step-tutor-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 2px; }
-.step-tutor-actions .chip.sm, .viz-panel .chip.sm { font-size: 12px; padding: 4px 10px; border: 1px solid var(--rule-2); border-radius: 999px; background: var(--paper); color: var(--ink-2); cursor: pointer; }
-.step-tutor-actions .chip.sm:hover, .viz-panel .chip.sm:hover, .viz-panel .chip.sm.on { border-color: var(--nova); color: var(--nova); background: #eef2ff; }
+.step-tutor-actions .chip.sm, .viz-panel .chip.sm { font-size: 12px; padding: 4px 10px; border: 1px solid var(--nv-line, var(--rule-2)); border-radius: 999px; background: var(--nv-fill, var(--paper)); color: var(--nv-text, var(--ink-2)); cursor: pointer; font-weight: 500; }
+.step-tutor-actions .chip.sm:hover, .viz-panel .chip.sm:hover, .viz-panel .chip.sm.on { border-color: var(--nv-accent, var(--nova)); color: var(--nv-accent-ink, #fff); background: var(--nv-accent-soft, #eef2ff); font-weight: 600; }
 .step-tutor-actions .btn.primary.sm { padding: 4px 12px; font-size: 12px; border-radius: 999px; }
 
 /* ---------------------------------------------------------------- interactive visualizer (3D + Circuits) */
-.viz-suggest-pill { position: fixed; left: 50%; top: 78px; transform: translateX(-50%); z-index: 36; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--nova); background: #eef2ff; color: var(--nova); font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.16); cursor: pointer; }
-.viz-panel { position: fixed; top: 68px; right: 16px; z-index: 45; width: min(500px, calc(100vw - 24px)); max-height: calc(100vh - 88px); background: #fff; border: 1px solid var(--rule-2); border-radius: 18px; box-shadow: 0 18px 46px rgba(15, 23, 42, 0.18); display: flex; flex-direction: column; overflow: hidden; }
-.viz-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--rule); background: var(--surface); flex-wrap: wrap; }
+.viz-suggest-pill { position: fixed; left: 50%; top: 78px; transform: translateX(-50%); z-index: 36; padding: 6px 14px; border-radius: 999px; border: 1px solid var(--nova); background: var(--nv-accent-soft, #eef2ff); color: var(--nv-accent-ink, var(--nova)); font-size: 12.5px; font-weight: 600; box-shadow: 0 4px 14px rgba(79, 70, 229, 0.16); cursor: pointer; }
+.viz-panel { position: fixed; top: 68px; right: 16px; z-index: 45; width: min(500px, calc(100vw - 24px)); max-height: calc(100vh - 88px); background: var(--nv-surface, var(--surface, #fff)); color: var(--nv-text, var(--ink, #0f172a)); border: 1px solid var(--nv-line, var(--rule-2)); border-radius: 18px; box-shadow: 0 18px 46px rgba(15, 23, 42, 0.28); display: flex; flex-direction: column; overflow: hidden; }
+.viz-head { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--nv-line, var(--rule)); background: var(--nv-surface, var(--surface)); color: var(--nv-text, var(--ink)); flex-wrap: wrap; }
 .viz-tabs { margin-left: auto; }
-.viz-body { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; }
+.viz-body { padding: 12px; overflow-y: auto; display: flex; flex-direction: column; gap: 10px; background: var(--nv-surface, var(--surface, #fff)); color: var(--nv-text, var(--ink)); }
 .viz-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
 .viz-pills { display: flex; flex-wrap: wrap; gap: 6px; }
-.viz-toggles { font-size: 12.5px; color: var(--ink-2); }
+.viz-toggles { font-size: 12.5px; color: var(--nv-text-2, var(--ink-2)); }
 .viz-toggles label { display: inline-flex; align-items: center; gap: 5px; cursor: pointer; }
-.viz-3d-host { width: 100%; height: 300px; border: 1px solid var(--rule); border-radius: 12px; overflow: hidden; background: #f8fafc; }
-.viz-loading { height: 300px; display: grid; place-items: center; border: 1px solid var(--rule); border-radius: 12px; color: var(--ink-3); background: #f8fafc; }
-.viz-caption { font-size: 12px; color: var(--ink-2); line-height: 1.4; }
+.viz-3d-host { width: 100%; height: 300px; border: 1px solid var(--nv-line, var(--rule)); border-radius: 12px; overflow: hidden; background: #f8fafc; }
+.viz-loading { height: 300px; display: grid; place-items: center; border: 1px solid var(--nv-line, var(--rule)); border-radius: 12px; color: #475569; background: #f8fafc; }
+.viz-caption { font-size: 12px; color: var(--nv-text-2, var(--ink-2)); line-height: 1.4; }
 .viz-chips { display: flex; flex-wrap: wrap; gap: 6px; }
 
-/* ---------------------------------------------------------------- electrical circuit lab */
+/* ---------------------------------------------------------------- quick guide inside CircuitLab & Visualize */
+.viz-panel .chip.sm { transition: background 120ms, border-color 120ms; }
+.viz-body .circuit-guide { font-size: 12px; color: var(--nv-text-2, #475569); background: var(--nv-fill, #f1f5f9); border: 1px solid var(--nv-line, #e2e8f0); border-radius: 10px; padding: 7px 10px; line-height: 1.4; }
+.viz-body .btn, .viz-body button.chip.sm { font-family: inherit; }
 .circuit-lab { display: flex; flex-direction: column; gap: 10px; }
-.circuit-svg-wrap { border: 1px solid var(--rule); border-radius: 12px; background: #f8fafc; padding: 8px; }
+.circuit-svg-wrap { border: 1px solid var(--nv-line, var(--rule)); border-radius: 12px; background: #f8fafc; padding: 8px; color: #0f172a; }
 .circuit-svg { width: 100%; height: auto; display: block; }
 @keyframes novaFlow { from { stroke-dashoffset: 32; } to { stroke-dashoffset: 0; } }
 .circuit-inputs { display: grid; grid-template-columns: repeat(auto-fit, minmax(82px, 1fr)); gap: 8px; }
-.circuit-inputs label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--ink-2); font-weight: 600; }
-.circuit-inputs input { border: 1px solid var(--rule-2); border-radius: 8px; padding: 5px 8px; font-size: 13px; color: var(--ink); width: 100%; }
-.circuit-error { color: var(--red); background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
-.circuit-readout { background: #eef2ff; border: 1px solid #c7d2fe; border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; }
-.circuit-kpis { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13.5px; color: var(--ink); }
-.circuit-formula { font-family: var(--mono); font-size: 12px; color: var(--ink-2); }
+.circuit-inputs label { display: flex; flex-direction: column; gap: 3px; font-size: 12px; color: var(--nv-text-2, var(--ink-2)); font-weight: 600; }
+.circuit-inputs input { border: 1px solid var(--nv-line, var(--rule-2)); border-radius: 8px; padding: 5px 8px; font-size: 13px; color: var(--nv-text, var(--ink)); background: var(--nv-fill, var(--paper)); width: 100%; }
+.circuit-error { color: #b91c1c; background: #fef2f2; border: 1px solid #fecaca; border-radius: 10px; padding: 8px 10px; font-size: 12.5px; }
+.circuit-readout { background: var(--nv-accent-soft, #eef2ff); border: 1px solid var(--nv-accent, #c7d2fe); border-radius: 12px; padding: 10px 12px; display: flex; flex-direction: column; gap: 4px; color: var(--nv-text, #0f172a); }
+.circuit-kpis { display: flex; flex-wrap: wrap; gap: 12px; font-size: 13.5px; color: var(--nv-text, #0f172a); font-weight: 600; }
+.circuit-formula { font-family: var(--mono); font-size: 12px; color: var(--nv-text-2, #334155); }
 
 @media (max-width: 700px) {
   .viz-panel { top: auto; bottom: 72px; left: 8px; right: 8px; width: auto; max-height: 76vh; }
@@ -478,3 +482,22 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
 .step-doubt-row { display: flex; gap: 6px; margin-top: 2px; }
 .step-doubt-row input { flex: 1; min-width: 0; border: 1px solid var(--rule-2); border-radius: 999px; padding: 5px 12px; font-size: 12.5px; color: var(--ink); background: var(--paper); }
 .step-doubt-row input:focus { outline: none; border-color: var(--nova); }
+
+/* ---------------------------------------------------------------- handwritten frameless 2D graphs directly on notebook grid */
+.tutor-card.plot_function { background: transparent !important; border: 0 !important; box-shadow: none !important; padding: 2px 4px !important; }
+.tutor-card.plot_function .tutor-head { opacity: 0.72; background: rgba(255, 255, 255, 0.78); border-radius: 999px; padding: 2px 6px; margin-bottom: 2px; width: fit-content; }
+.tutor-card.plot_function .tutor-head:hover { opacity: 1; }
+.tutor-card.plot_function .plot { background: transparent !important; overflow: visible; }
+.tutor-card.plot_function .plot-axis.ink-axis { stroke: #1e293b !important; stroke-width: 1.8 !important; stroke-linecap: round; }
+.tutor-card.plot_function .plot-line { stroke: #1d4ed8 !important; stroke-width: 2.5 !important; stroke-linecap: round; stroke-linejoin: round; fill: none; }
+.tutor-card.plot_function .plot-tick, .tutor-card.plot_function .plot-label { font-family: var(--serif, Georgia, serif); fill: #1e293b; font-weight: 600; }
+
+/* ---------------------------------------------------------------- line-level Ask NOVA inside ObjectSheet & ink */
+.ink-ask-tag { position: absolute; z-index: 6; font-size: 10.5px; font-weight: 700; padding: 2px 7px; border-radius: 999px; border: 1px solid #c7d2fe; background: rgba(238,242,255,0.95); color: var(--nova); cursor: pointer; line-height: 1.4; }
+.ink-ask-tag:hover { background: var(--nova); color: #fff; border-color: var(--nova); }
+.sheet-hint { font-size: 12px; color: var(--ink-3); margin: 0 0 8px; }
+.sheet-lines { display: flex; flex-direction: column; gap: 6px; max-height: 55vh; overflow-y: auto; }
+.sheet-line-row { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--rule); background: #f8fafc; }
+.sheet-line-text { flex: 1; font-size: 13.5px; color: var(--ink); line-height: 1.45; user-select: text; }
+.sheet-line-ask { flex: 0 0 auto; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 999px; border: 1px solid #c7d2fe; background: #eef2ff; color: var(--nova); cursor: pointer; }
+.sheet-line-ask:hover { background: var(--nova); color: #fff; }

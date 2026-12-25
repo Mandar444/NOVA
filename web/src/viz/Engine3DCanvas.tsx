@@ -20,23 +20,23 @@ export interface Engine3DProps {
   resetTick?: number
 }
 
-function makeTextSprite(text: string, color = '#1e293b', bg = 'rgba(255,255,255,0.92)'): THREE.Sprite {
+function makeTextSprite(text: string, color = '#1e293b', bg = 'rgba(255,255,255,0.92)', fontSize = 24): THREE.Sprite {
   const c = document.createElement('canvas')
-  c.width = 256
+  c.width = text.length <= 2 ? 96 : 256
   c.height = 64
   const ctx = c.getContext('2d')!
   ctx.fillStyle = bg
   ctx.beginPath()
-  ctx.roundRect(6, 8, 244, 48, 12)
+  ctx.roundRect(6, 8, c.width - 12, 48, 12)
   ctx.fill()
   ctx.strokeStyle = 'rgba(30,41,59,0.22)'
   ctx.lineWidth = 2
   ctx.stroke()
   ctx.fillStyle = color
-  ctx.font = 'bold 24px ui-sans-serif, system-ui, sans-serif'
+  ctx.font = `bold ${fontSize}px ui-sans-serif, system-ui, sans-serif`
   ctx.textAlign = 'center'
   ctx.textBaseline = 'middle'
-  ctx.fillText(text, 128, 33)
+  ctx.fillText(text, c.width / 2, 33)
   const tex = new THREE.CanvasTexture(c)
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
   const sp = new THREE.Sprite(mat)
@@ -54,9 +54,17 @@ function buildEngineeringGeometry(shape: EngShape, customContour?: [number, numb
     const dUnits = Math.max(0.4, Math.min(4.0, customDepth / 18))
     const geo = new THREE.ExtrudeGeometry(s, { depth: dUnits, bevelEnabled: false })
     geo.translate(0, 0, -dUnits / 2)
+    geo.computeBoundingBox()
+    const bb = geo.boundingBox!
+    const wMm = Math.round((bb.max.x - bb.min.x) * 18)
+    const hMm = Math.round((bb.max.y - bb.min.y) * 18)
     return {
       geo,
-      dims: [[`Depth = ${Math.round(customDepth)} mm`, [0, -2.2, dUnits / 2 + 0.35]]],
+      dims: [
+        [`W ≈ ${wMm} mm`, [(bb.min.x + bb.max.x) / 2, bb.min.y - 0.45, bb.max.z + 0.25]],
+        [`H ≈ ${hMm} mm`, [bb.min.x - 0.65, (bb.min.y + bb.max.y) / 2, bb.max.z + 0.25]],
+        [`D = ${Math.round(customDepth)} mm`, [bb.max.x + 0.65, bb.min.y - 0.1, 0]],
+      ],
     }
   }
   // All coordinates scaled ~1 unit = 15 mm for clean orthographic framing
@@ -169,7 +177,7 @@ function buildMathSurface(functionId: MathSurfaceId): { meshGeo: THREE.BufferGeo
 
 function applyCameraView(camera: THREE.OrthographicCamera, controls: OrbitControls, proj: EngProjection, isMath: boolean) {
   const d = 8
-  camera.zoom = isMath ? 0.92 : 1.0
+  camera.zoom = isMath ? 0.68 : 1.0
   if (proj === 'front') {
     camera.position.set(0, 0, d)
     camera.up.set(0, 1, 0)
@@ -245,13 +253,13 @@ export default function Engine3DCanvas({
     controls.enablePan = false
     sceneRef.current = { camera, controls }
 
-    // Clean studio lighting (readable faces across all orthographic views)
-    scene.add(new THREE.AmbientLight(0xffffff, 0.72))
-    const key = new THREE.DirectionalLight(0xffffff, 0.75)
-    key.position.set(8, 12, 10)
+    // Crisp CAD studio lighting: clearly separates top, front, side, and shadow faces!
+    scene.add(new THREE.HemisphereLight(0xf8fafc, 0x334155, 0.72))
+    const key = new THREE.DirectionalLight(0xfffbeb, 1.15)
+    key.position.set(7, 13, 9)
     scene.add(key)
-    const fill = new THREE.DirectionalLight(0xdbeafe, 0.35)
-    fill.position.set(-8, -4, -6)
+    const fill = new THREE.DirectionalLight(0xbfdbfe, 0.48)
+    fill.position.set(-9, -2, -7)
     scene.add(fill)
 
     const disposables: { dispose(): void }[] = []
@@ -263,18 +271,34 @@ export default function Engine3DCanvas({
       disposables.push(grid.geometry, grid.material as THREE.Material)
 
       const { geo, dims } = buildEngineeringGeometry(shape, customContour, customDepth)
+      // Distinct engineering face colors by normal direction: Top = light sky, Front/Back = crisp blue, Sides = teal-slate, Bottom = dark slate!
+      const nonIdx = geo.index ? geo.toNonIndexed() : geo
+      nonIdx.computeVertexNormals()
+      const nAttr = nonIdx.attributes.normal as THREE.BufferAttribute
+      const fColors = new Float32Array(nAttr.count * 3)
+      const cTop = new THREE.Color(0xbae6fd)    // bright sky blue (over / top)
+      const cFront = new THREE.Color(0x60a5fa)  // clear CAD blue (front / back)
+      const cSide = new THREE.Color(0x38bdf8)   // cyan-blue (left / right sides)
+      const cBot = new THREE.Color(0x334155)    // dark slate (under / bottom)
+      for (let i = 0; i < nAttr.count; i++) {
+        const nx = Math.abs(nAttr.getX(i)), ny = nAttr.getY(i), nz = Math.abs(nAttr.getZ(i))
+        const col = ny > 0.6 ? cTop : ny < -0.6 ? cBot : nz >= nx ? cFront : cSide
+        fColors[i * 3] = col.r; fColors[i * 3 + 1] = col.g; fColors[i * 3 + 2] = col.b
+      }
+      nonIdx.setAttribute('color', new THREE.BufferAttribute(fColors, 3))
       const mat = new THREE.MeshStandardMaterial({
-        color: 0x3b82f6,
-        metalness: 0.12,
-        roughness: 0.48,
+        vertexColors: true,
+        metalness: 0.04,
+        roughness: 0.62,
         flatShading: shape !== 'cylinder',
       })
-      const mesh = new THREE.Mesh(geo, mat)
+      const mesh = new THREE.Mesh(nonIdx, mat)
       scene.add(mesh)
-      disposables.push(geo, mat)
+      disposables.push(nonIdx, mat)
+      if (nonIdx !== geo) disposables.push(geo)
 
       if (showEdges) {
-        const edges = new THREE.EdgesGeometry(geo, 22)
+        const edges = new THREE.EdgesGeometry(geo, 16)
         const lineMat = new THREE.LineBasicMaterial({ color: 0x0f172a })
         scene.add(new THREE.LineSegments(edges, lineMat))
         disposables.push(edges, lineMat)
@@ -312,8 +336,8 @@ export default function Engine3DCanvas({
         ['Z', [0, 3.2, 0], '#16a34a'],
         ['Y', [0, 0, -3.2], '#2563eb'],
       ] as [string, [number, number, number], string][]) {
-        const sp = makeTextSprite(lbl, col)
-        sp.scale.set(0.65, 0.25, 1)
+        const sp = makeTextSprite(lbl, col, 'rgba(255,255,255,0.95)', 36)
+        sp.scale.set(0.62, 0.42, 1)
         sp.position.set(...pos)
         scene.add(sp)
         disposables.push(sp.material.map!, sp.material)

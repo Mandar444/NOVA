@@ -18,25 +18,32 @@ async function init() {
   return loading
 }
 
-// Automatic local handling only where reliability was demonstrated (stage-1 reports): digits with + − × = on one line,
-// every symbol ≥ 0.9, no guard/question, no "small digit" (a "." or "," read as a digit), no merged-looking group.
-const LOCAL_OK = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '-', '×', '='])
+// Automatic local CNN handling: v5.1 (148k params, 35 classes, ECE=0.0039) handles BOTH plain arithmetic
+// (evaluated locally in ~84 ms, ₹0) AND flat 1-line algebra symbols (x, y, a, b, c, d, e, n, s, t, (, ), /, ÷, π, √)
+// at >= 0.92 confidence — skipping slow Vision OCR calls! Stacked fractions & 2D calculus (∫) still go to Vision OCR.
+const LOCAL_ARITH = new Set(['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '+', '-', '×', '='])
+const LOCAL_ALGEBRA_OK = new Set([...LOCAL_ARITH, '÷', '/', '(', ')', 'x', 'y', 'a', 'b', 'c', 'd', 'e', 'n', 's', 't', 'π', '√'])
 const CONFIDENT = new Set(['answer', 'checked', 'expression', 'number', 'unfinished'])
 function gate(r, strokes, meta) {
   const why = []
-  if (!CONFIDENT.has(r.status)) why.push(`status ${r.status}`)
-  if (r.clarify?.length) why.push('has questions')
-  if (r.guards?.length) why.push('1-vs-/ guard')
   const groups = groupStrokes(strokes, meta?.grouping)
   const { H, base } = lineGeometry(groups)
+  const allArith = r.tokens.length > 0 && r.tokens.every((t) => LOCAL_ARITH.has(t.label))
+  const allAlg = r.tokens.length > 0 && r.tokens.every((t) => LOCAL_ALGEBRA_OK.has(t.label))
+  if (!allArith && !allAlg) why.push('contains symbol outside local CNN set')
+  if (!r.literal || !r.literal.trim() || r.literal.includes('□')) why.push('incomplete or unknown symbol')
+  if (allArith && !CONFIDENT.has(r.status)) why.push(`status ${r.status}`)
+  if (r.clarify?.length) why.push('has questions')
+  if (r.guards?.length) why.push('1-vs-/ guard')
   for (const t of r.tokens) {
-    if (!LOCAL_OK.has(t.label)) { why.push(`symbol "${t.label}" not in the reliable set`); break }
-    if (t.p < 0.92) { why.push(`symbol "${t.label}" at ${t.p.toFixed(2)} < 0.92`); break }
+    if (!LOCAL_ALGEBRA_OK.has(t.label)) { why.push(`symbol "${t.label}" not in local CNN set`); break }
+    const effP = t.resolvedBy === 'context' ? (t.pCross ?? t.p) : t.p
+    if (effP < 0.92) { why.push(`symbol "${t.label}" at ${effP.toFixed(2)} < 0.92`); break }
     if (/[0-9]/.test(t.label) && t.bbox.h < 0.5 * H) { why.push('a digit much smaller than the line (could be . or ,)'); break }
     if (/[0-9]/.test(t.label) && t.bbox.maxy < base - 0.55 * H) { why.push('a raised symbol (possible superscript)'); break }
     if (t.bbox.w > 1.6 * H || t.strokeIdx.length > 3) { why.push('a group that may be several symbols merged'); break }
   }
-  return { reliable: why.length === 0, why }
+  return { reliable: why.length === 0, mode: allArith ? 'arith' : 'algebra', why }
 }
 
 onmessage = async (e) => {

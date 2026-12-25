@@ -356,6 +356,12 @@ button:disabled { opacity: 0.35; }
 /* the pages rail's header (title, New page) must not sit under the top capsule */
 .notebook.pages-open .ob-top:not(.phone) { left: 224px; }
 .notebook.tablet.side-open .ob-top { right: 396px; }
+@media (max-width: 1120px) {
+  .notebook.side-open .ob-top,
+  .notebook.tablet.side-open .ob-top { right: 16px; }
+  .notebook.side-open .ob-top .ob-title { display: none; }
+  .notebook.side-open .ob-side { padding-top: 72px; box-sizing: border-box; }
+}
 .notebook.side-open .ob-dock.bottom { left: calc((100% - 400px) / 2); }
 .notebook.side-open .ob-top .ob-center { display: none; }
 .ob-top .ob-right { margin-left: auto; }

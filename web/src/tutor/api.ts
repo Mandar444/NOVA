@@ -207,6 +207,8 @@ export const api = {
     call<{ id: string; verdict: 'correct' | 'incorrect' | 'unanswered' }[]>('/api/v1/paper/grade', json({ items })),
   interpretMath: (body: { requestId: string; transcript: string; attempt: string }, signal?: AbortSignal, budgetMs = 20_000) =>
     call<{ text: string; question: string | null; options: string[]; model?: string }>('/api/v1/interpret-math', json(body, budgetMs), signal),
+  readCircuit: (body: { requestId: string; imagePng: string }, signal?: AbortSignal, budgetMs = 25_000) =>
+    call<{ title: string; components: { id: string; kind: 'battery' | 'resistor' | 'bulb' | 'ammeter' | 'voltmeter' | 'switch'; label: string; from: string; to: string; value?: number | null; closed?: boolean }[]; notes: string; model?: string }>('/api/v1/circuit/read', json(body, budgetMs), signal),
   transcribe: (requestId: string, audio: Blob, signal?: AbortSignal) => {
     const fd = new FormData()
     fd.append('requestId', requestId)

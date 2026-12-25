@@ -58,34 +58,83 @@ export const SHAPE_PARTS: Record<EngShape, { title: string; parts: PrimPart[]; d
   },
 }
 
-/** Convert ANY hand-drawn notebook strokes into a clean centered 2D contour ([-2..2] range, Y-up for Three.js). */
-export function strokesToContour(strokePts: { x: number; y: number }[][], maxPts = 48): [number, number][] | null {
-  const flat: { x: number; y: number }[] = []
-  for (const s of strokePts) for (const p of s) flat.push(p)
-  if (flat.length < 3) return null
-  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
-  for (const p of flat) {
-    if (p.x < minX) minX = p.x
-    if (p.x > maxX) maxX = p.x
-    if (p.y < minY) minY = p.y
-    if (p.y > maxY) maxY = p.y
+/**
+ * Convert ANY multi-stroke hand-drawn notebook sketch into ONE clean, non-crossing, centered closed contour
+ * ([-2..2] range, Y-up for Three.js).
+ *
+ * Uses greedy endpoint-chaining (automatically reversing flipped strokes and bridging small gaps!)
+ * so separate strokes (e.g. a rectangle with a semicircular arch cutout) never cross diagonally like a bowtie!
+ */
+export function strokesToContour(strokePts: { x: number; y: number }[][], maxPts = 96): [number, number][] | null {
+  const valid = strokePts.filter((s) => s.length >= 2)
+  if (!valid.length) return null
+
+  // 1. Greedy endpoint-chaining: pick the closest unvisited stroke start OR end (reverse if end is closer!)
+  const used = new Array<boolean>(valid.length).fill(false)
+  const ordered: { x: number; y: number }[] = [...valid[0]]
+  used[0] = true
+  for (let step = 1; step < valid.length; step++) {
+    const tail = ordered[ordered.length - 1]
+    let bestIdx = -1, bestDist = Infinity, reverse = false
+    for (let i = 0; i < valid.length; i++) {
+      if (used[i]) continue
+      const s = valid[i]
+      const dStart = Math.hypot(s[0].x - tail.x, s[0].y - tail.y)
+      const dEnd = Math.hypot(s[s.length - 1].x - tail.x, s[s.length - 1].y - tail.y)
+      if (dStart < bestDist) { bestDist = dStart; bestIdx = i; reverse = false }
+      if (dEnd < bestDist) { bestDist = dEnd; bestIdx = i; reverse = true }
+    }
+    if (bestIdx < 0) break
+    used[bestIdx] = true
+    const seg = reverse ? [...valid[bestIdx]].reverse() : valid[bestIdx]
+    // Skip duplicate corner point when gap is tiny (cleanly welds 1-2 mm gaps!)
+    ordered.push(...(bestDist < 4 ? seg.slice(1) : seg))
   }
-  const w = maxX - minX, h = maxY - minY
-  const span = Math.max(w, h)
+
+  if (ordered.length < 3) return null
+
+  // 2. Center & scale cleanly to [-1.8..1.8] (Y-up for Three.js)
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of ordered) {
+    if (p.x < minX) minX = p.x; if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y; if (p.y > maxY) maxY = p.y
+  }
+  const span = Math.max(maxX - minX, maxY - minY)
   if (span < 10) return null
   const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
   const scale = 3.6 / span
-  const step = Math.max(1, Math.floor(flat.length / maxPts))
-  const out: [number, number][] = []
-  for (let i = 0; i < flat.length; i += step) {
-    const p = flat[i]
+
+  // 3. Distance-preserving resampling (keeps sharp corners AND smooth semicircular arches!)
+  const minDist = 0.05
+  const norm: [number, number][] = []
+  for (const p of ordered) {
     const nx = (p.x - cx) * scale
-    const ny = -(p.y - cy) * scale // flip Y-down canvas -> Y-up 3D
-    if (!out.length || Math.hypot(nx - out[out.length - 1][0], ny - out[out.length - 1][1]) > 0.08) {
-      out.push([nx, ny])
+    const ny = -(p.y - cy) * scale
+    if (!norm.length || Math.hypot(nx - norm[norm.length - 1][0], ny - norm[norm.length - 1][1]) >= minDist) {
+      norm.push([nx, ny])
     }
   }
-  return out.length >= 3 ? out : null
+  // Remove closing duplicate if last point already sits on top of first point
+  while (norm.length > 3 && Math.hypot(norm[norm.length - 1][0] - norm[0][0], norm[norm.length - 1][1] - norm[0][1]) < minDist) {
+    norm.pop()
+  }
+  // Uniformly thin only if still above maxPts (preserving endpoints/arches)
+  let out = norm
+  if (out.length > maxPts) {
+    const thinned: [number, number][] = []
+    for (let i = 0; i < maxPts; i++) thinned.push(out[Math.floor((i * out.length) / maxPts)])
+    out = thinned
+  }
+  if (out.length < 3) return null
+
+  // 4. Enforce CCW winding (positive signed area) so ExtrudeGeometry normals always point outward cleanly
+  let area2 = 0
+  for (let i = 0; i < out.length; i++) {
+    const [x1, y1] = out[i], [x2, y2] = out[(i + 1) % out.length]
+    area2 += x1 * y2 - x2 * y1
+  }
+  if (area2 < 0) out.reverse()
+  return out
 }
 
 /** Project a custom extruded 2D contour into all 6 orthographic views (FRONT/BACK = exact sketch, sides = extruded depth). */

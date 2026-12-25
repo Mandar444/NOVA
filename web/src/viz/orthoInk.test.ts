@@ -46,4 +46,30 @@ describe('6-view orthographic ink projector', () => {
     expect(out.strokes.length).toBeGreaterThan(10)
     expect(out.labels.map((l) => l.text)).toEqual(['FRONT', 'TOP', 'RIGHT', 'BACK', 'BOTTOM', 'LEFT'])
   })
+
+  it('chains multi-stroke reversed arch-rectangle without bowtie crossing', () => {
+    // Same shape as user's iPad Image 2: separate strokes drawn out of order + reversed, with 2px gaps!
+    const strokes = [
+      [{ x: 0, y: 0 }, { x: 100, y: 0 }],                                     // top (L->R)
+      [{ x: 100, y: 98 }, { x: 68, y: 98 }],                                  // bottom-right (R->L)
+      [{ x: 0, y: 100 }, { x: 0, y: 2 }],                                     // left side (REVERSED B->T!)
+      [{ x: 100, y: 2 }, { x: 100, y: 98 }],                                  // right side (T->B)
+      [{ x: 32, y: 99 }, { x: 2, y: 99 }],                                    // bottom-left
+      [{ x: 68, y: 98 }, { x: 62, y: 74 }, { x: 50, y: 66 }, { x: 38, y: 74 }, { x: 32, y: 98 }], // semicircular arch
+    ]
+    const contour = strokesToContour(strokes)
+    expect(contour).not.toBeNull()
+    // Signed shoelace area must be large & positive (CCW, NOT collapsed/bowtie!)
+    let area2 = 0
+    for (let i = 0; i < contour!.length; i++) {
+      const [x1, y1] = contour![i], [x2, y2] = contour![(i + 1) % contour!.length]
+      area2 += x1 * y2 - x2 * y1
+    }
+    expect(area2 / 2).toBeGreaterThan(8.5) // ~3.6×3.6 = 12.96 minus arch cutout (~1.5) ≈ 11.4
+    // No huge diagonal jump between consecutive points!
+    for (let i = 0; i < contour!.length; i++) {
+      const a = contour![i], b = contour![(i + 1) % contour!.length]
+      expect(Math.hypot(b[0] - a[0], b[1] - a[1])).toBeLessThan(3.9)
+    }
+  })
 })

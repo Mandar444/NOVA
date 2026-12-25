@@ -35,7 +35,11 @@ import { downloadBlob, pageHasContent, printPng, renderPagePng, safeName, shareP
 import { isWeak, progress } from '../tutor/topics'
 import { StepTutorBar } from '../ui/StepTutorBar'
 import { VisualizePanel } from '../viz/VisualizePanel'
-import { parseNaturalViz, suggestVizFromText, type EngShape, type VizConfig } from '../viz/vizConfig'
+import { parseNaturalViz, suggestVizFromText, fmtN, type EngShape, type VizConfig } from '../viz/vizConfig'
+import { solveNetlist, type NetComponent } from '../viz/mnaSolver'
+import { renderRegion } from '../recognition/render'
+import { api } from '../tutor/api'
+import { uuid } from './ids'
 import { buildCustomSixViewStrokes, buildSixViewNotebookStrokes, strokesToContour } from '../viz/orthoInk'
 import { composeLines, moveBlock, blockBounds } from '../handwriting/blocks'
 import { getLibrary } from '../handwriting/library'
@@ -438,6 +442,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
   const openAsk = (mic = false) => {
     setMenu(null)
     setDictate(null)
+    setVizOpen(false)
     setAskAbout(selected)
     setAsk({ mic, key: Date.now() })
   }
@@ -504,6 +509,8 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     // Natural 3D / Engineering / Electrical circuit requests inside normal chat/voice open the interactive lab directly!
     const nv = parseNaturalViz(question)
     if (nv) {
+      // Never let a stale lesson (e.g. "circumference of Circle") hijack a circuit/3D request!
+      if (lesson) setLesson(null)
       setVizInitial(nv.config)
       setVizOpen(true)
       const nowAt = Date.now()
@@ -543,6 +550,15 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     // an explicit "teach me X" wins over an old line attachment: it is a new lesson, not a question about that line —
     // no reading of the line, no recovery card; the student's ink stays as it is
     const newTopic = intent === 'ask' ? lessonTopic(question) : null
+    if (!newTopic && lesson && intent === 'ask') {
+      const qLow = question.toLowerCase()
+      const topicWords = lesson.topic.toLowerCase().split(/\W+/).filter((w) => w.length >= 4)
+      const isShortFollowUp = qLow.length < 28 || /\b(continue|next|hint|simpler|why|hindi|repeat|don'?t understand|still confused|another example|yes|no|ok|okay)\b/.test(qLow)
+      const mentionsLesson = topicWords.some((w) => qLow.includes(w))
+      if (!isShortFollowUp && !mentionsLesson && /\b(explain|solve|calculate|what is|how to|find|prove|differentiate|integrate|limit|circuit|resistor|series|parallel|3d|isometric|matrix|vector|probability|triangle|quadratic)\b/.test(qLow)) {
+        setLesson(null)
+      }
+    }
     if (newTopic) {
       const t = activeTestFor(state, pageId)
       if (t && t.status !== 'finished') { toast('Lessons are off while this test is open. Finish the test first.'); return }
@@ -591,6 +607,62 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     if (!selected) return
     if (a === 'close') return setSelected(null)
     if (a === 'ask') return openAsk()
+    if (a === 'graph3d') {
+      const t = readingText(page.readings[selected]) ?? ''
+      const matched = parseNaturalViz(t)?.config
+      setVizInitial(matched?.visualizationType === 'math_3d' ? matched : { visualizationType: 'math_3d', functionId: 'paraboloid', showAxes: true })
+      setVizOpen(true)
+      return
+    }
+    if (a === 'circuit') {
+      const reg = page.regions.find((r) => r.id === selected)
+      if (!reg) return
+      toast('Reading hand-drawn circuit with BharatCode Vision…')
+      void (async () => {
+        try {
+          const img = await renderRegion(page, reg.sourceStrokeIds, reg.bounds, page.docText ? null : bgImage.current)
+          const res = await api.readCircuit({ requestId: uuid(), imagePng: img.png })
+          const comps: NetComponent[] = res.components.map((c) => ({
+            id: c.id, kind: c.kind, label: c.label, from: c.from, to: c.to,
+            value: typeof c.value === 'number' ? c.value : undefined, closed: c.closed ?? true,
+          }))
+          const sol = solveNetlist(comps)
+          const lines: string[] = []
+          if (sol.valid) {
+            if (sol.equivalentResistance) lines.push(`R_eq = ${fmtN(sol.equivalentResistance)} Ω`)
+            lines.push(`I_total = ${fmtN(sol.totalCurrent)} A`)
+            for (const c of comps) {
+              if (c.kind === 'ammeter') lines.push(`${c.label} (ammeter) = ${fmtN(Math.abs(sol.branchCurrents[c.id] ?? 0))} A`)
+              else if (c.kind === 'voltmeter') lines.push(`${c.label} (voltmeter) = ${fmtN(Math.abs(sol.componentVoltages[c.id] ?? 0))} V`)
+              else if (c.kind === 'bulb') lines.push(`${c.label} = ${fmtN(Math.abs(sol.componentVoltages[c.id] ?? 0))} V, ${fmtN(sol.bulbPower[c.id] ?? 0)} W`)
+              else if (c.kind === 'resistor') lines.push(`${c.label} (${fmtN(c.value ?? 0)}Ω): V = ${fmtN(Math.abs(sol.componentVoltages[c.id] ?? 0))} V, I = ${fmtN(Math.abs(sol.branchCurrents[c.id] ?? 0))} A`)
+            }
+          } else {
+            lines.push(`Detected ${comps.length} parts (${comps.map((c) => c.label).join(', ')})`)
+            lines.push(sol.error ?? 'Add missing V/Ω labels and try again.')
+          }
+          if (res.notes) lines.push(`Note: ${res.notes}`)
+          const ox = reg.bounds.x, oy = reg.bounds.y + reg.bounds.h + 36
+          const block = composeLines(res.title, lines, { height: 21, width: 1.85, slant: 0, seed: 31 }, getLibrary())
+          const strokes = moveBlock(block, ox, oy)
+          const bounds = blockBounds({ strokes, w: block.w, h: block.h })
+          const batchId = `circai:${Date.now()}`
+          const obj: TutorObject = {
+            id: batchId, requestId: batchId, batchId, anchorRegionId: reg.id, sourceHash: reg.sourceHash,
+            createdAt: Date.now(), author: 'tutor', status: 'active',
+            action: { id: batchId, type: 'write_ink', anchorRegionId: reg.id, text: `${res.title}\n${lines.join('\n')}`, strokes, colors: block.colors, width: 1.85, purpose: 'content', verified: sol.valid, tone: 'nova' },
+            layout: { ...bounds, leader: false }, caption: res.title,
+          }
+          dispatch({ type: 'applyTutorBatch', pageId, contentRevision: page.contentRevision, batchId, objects: [obj], turns: [] })
+          toast(sol.valid ? `Solved circuit (${comps.length} components) via MNA!` : 'Circuit read — some values missing.', { label: 'Undo', fn: () => undoBatch(batchId) })
+        } catch (err) {
+          toast(`Circuit Vision: ${(err as Error).message || 'could not read drawing'}. Opening Circuit Lab instead.`)
+          setVizInitial({ visualizationType: 'electrical_circuit', mode: 'series', voltage: 12, r1: 4, r2: 2 })
+          setVizOpen(true)
+        }
+      })()
+      return
+    }
     if (a === 'visualize') {
       const reg = page.regions.find((r) => r.id === selected)
       const t = readingText(page.readings[selected]) ?? ''
@@ -1335,6 +1407,7 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
       {nova.stepSession && !focus && (
         <StepTutorBar
           session={nova.stepSession}
+          askOpen={!!ask && !phone}
           onContinue={nova.stepContinue}
           onPause={nova.stepPause}
           onRepeat={nova.stepRepeat}
@@ -1424,7 +1497,18 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
           }}
         />
       )}
-      {sheet && <ObjectSheet obj={sheet} onClose={() => setSheet(null)} />}
+      {sheet && (
+        <ObjectSheet
+          obj={sheet}
+          onClose={() => setSheet(null)}
+          onAskAbout={(txt) => {
+            setSheet(null)
+            setAsk((prev) => prev ?? { mic: false, key: Date.now() })
+            setSideTab('ask')
+            askFromPanel('explain', `Explain this part from NOVA's response: "${txt.slice(0, 260)}"`)
+          }}
+        />
+      )}
       {paper.busy && !(testOpen && activeTest) && (
         <div className="busy-banner" role="status"><span className="spinner" />{paper.busy}</div>
       )}
