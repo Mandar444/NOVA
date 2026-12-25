@@ -36,7 +36,8 @@ import { isWeak, progress } from '../tutor/topics'
 import { StepTutorBar } from '../ui/StepTutorBar'
 import { VisualizePanel } from '../viz/VisualizePanel'
 import { parseNaturalViz, suggestVizFromText, type EngShape, type VizConfig } from '../viz/vizConfig'
-import { buildSixViewNotebookStrokes } from '../viz/orthoInk'
+import { buildCustomSixViewStrokes, buildSixViewNotebookStrokes, strokesToContour } from '../viz/orthoInk'
+import { composeLines, moveBlock, blockBounds } from '../handwriting/blocks'
 import { getLibrary } from '../handwriting/library'
 
 export type SaveStatus = 'saved' | 'saving' | 'error'
@@ -591,11 +592,26 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
     if (a === 'close') return setSelected(null)
     if (a === 'ask') return openAsk()
     if (a === 'visualize') {
+      const reg = page.regions.find((r) => r.id === selected)
       const t = readingText(page.readings[selected]) ?? ''
-      const sug = parseNaturalViz(t)?.config ?? suggestVizFromText(t)?.config ?? { visualizationType: 'engineering_3d', shape: 'l_block', projection: 'isometric', showEdges: true, showDims: true }
-      setVizInitial(sug)
+      const matched = parseNaturalViz(t)?.config ?? suggestVizFromText(t)?.config
+      if (matched) {
+        setVizInitial(matched)
+        setVizOpen(true)
+        toast('Interactive view opened beside your drawing.')
+        return
+      }
+      // No preset keyword -> extrude THE STUDENT'S EXACT DRAWN SKETCH into a real 3D solid!
+      const rawPts = reg ? reg.sourceStrokeIds.map((id) => page.strokes.find((s) => s.id === id)?.points ?? []).filter((s) => s.length > 0) : []
+      const contour = strokesToContour(rawPts)
+      if (contour) {
+        setVizInitial({ visualizationType: 'engineering_3d', shape: 'custom', projection: 'isometric', showEdges: true, showDims: true, customContour: contour, customDepth: 36 })
+        toast('Turned your sketch into an extruded 3D model! Adjust Depth or drag to rotate.')
+      } else {
+        setVizInitial({ visualizationType: 'engineering_3d', shape: 'l_block', projection: 'isometric', showEdges: true, showDims: true })
+        toast('Interactive 3D opened.')
+      }
       setVizOpen(true)
-      toast('Interactive view opened beside your drawing.')
       return
     }
     if (a === 'read') return void nova.readNow(selected).catch((e) => toast((e as Error).message))
@@ -1324,6 +1340,11 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
           onRepeat={nova.stepRepeat}
           onSimpler={nova.stepSimpler}
           onShowAll={nova.stepShowAll}
+          onAskDoubt={(prompt) => {
+            setAsk((prev) => prev ?? { mic: false, key: Date.now() })
+            setSideTab('ask')
+            askFromPanel('explain', prompt)
+          }}
           onClose={nova.stepClose}
         />
       )}
@@ -1342,11 +1363,13 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
               askFromPanel('ask', prompt)
             }
           }}
-          onStampSixViews={(shape: EngShape) => {
+          onStampSixViews={(shape: EngShape, contour?: [number, number][], depthMm = 36) => {
             const selReg = selected ? page.regions.find((r) => r.id === selected) : undefined
             const ox = selReg ? selReg.bounds.x : Math.max(40, (-view.tx + 80) / view.scale)
             const oy = selReg ? selReg.bounds.y + selReg.bounds.h + 44 : Math.max(120, (-view.ty + 140) / view.scale)
-            const out = buildSixViewNotebookStrokes(shape, ox, oy, getLibrary())
+            const out = contour && contour.length >= 3
+              ? buildCustomSixViewStrokes(contour, depthMm, ox, oy, getLibrary())
+              : buildSixViewNotebookStrokes(shape, ox, oy, getLibrary())
             const batchId = `ortho6:${Date.now()}`
             const labelText = out.labels.map((l) => l.text).join(' · ')
             const obj: TutorObject = {
@@ -1378,6 +1401,26 @@ export function NotebookScreen({ state, dispatch, settings, setSettings, saveSta
             }
             dispatch({ type: 'applyTutorBatch', pageId, contentRevision: page.contentRevision, batchId, objects: [obj], turns: [] })
             toast(`Drew all 6 orthographic views on page (${labelText}).`, { label: 'Undo', fn: () => undoBatch(batchId) })
+          }}
+          onStampCircuit={(title, lines) => {
+            const selReg = selected ? page.regions.find((r) => r.id === selected) : undefined
+            const ox = selReg ? selReg.bounds.x : Math.max(40, (-view.tx + 80) / view.scale)
+            const oy = selReg ? selReg.bounds.y + selReg.bounds.h + 44 : Math.max(120, (-view.ty + 140) / view.scale)
+            const block = composeLines(title, lines, { height: 22, width: 1.9, slant: 0, seed: 23 }, getLibrary())
+            const strokes = moveBlock(block, ox, oy)
+            const bounds = blockBounds({ strokes, w: block.w, h: block.h })
+            const batchId = `circ:${Date.now()}`
+            const obj: TutorObject = {
+              id: batchId, requestId: batchId, batchId, anchorRegionId: selReg?.id ?? 'page', sourceHash: selReg?.sourceHash ?? 'circ',
+              createdAt: Date.now(), author: 'tutor', status: 'active',
+              action: { id: batchId, type: 'write_ink', anchorRegionId: selReg?.id ?? 'page', text: `${title}\n${lines.join('\n')}`, strokes, colors: block.colors, width: 1.9, purpose: 'content', verified: true, tone: 'nova' },
+              layout: { ...bounds, leader: false }, caption: title,
+            }
+            if (bounds.x + bounds.w > page.width - 100 || bounds.y + bounds.h > page.height - 100) {
+              dispatch({ type: 'ensureSize', pageId, width: Math.ceil((bounds.x + bounds.w + 200) / 400) * 400, height: Math.ceil((bounds.y + bounds.h + 200) / 400) * 400 })
+            }
+            dispatch({ type: 'applyTutorBatch', pageId, contentRevision: page.contentRevision, batchId, objects: [obj], turns: [] })
+            toast(`Wrote ${title} calculation on page.`, { label: 'Undo', fn: () => undoBatch(batchId) })
           }}
         />
       )}

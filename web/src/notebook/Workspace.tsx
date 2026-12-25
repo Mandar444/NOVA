@@ -70,6 +70,7 @@ export function Workspace(p: Props) {
   const gesture = useRef<Gesture | null>(null)
   const pointers = useRef(new Map<number, { x: number; y: number; type: string }>())
   const erasing = useRef(new Set<string>())
+  const penSeen = useRef(false) // auto-enable Apple Pencil / S Pen mode on first stylus contact (finger = pan, pen = write)
   const holdTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const holdPos = useRef<{ x: number; y: number } | null>(null)
   const snappedLine = useRef<SnappedLine | null>(null)
@@ -215,12 +216,32 @@ export function Workspace(p: Props) {
     const pt = local(e)
     pointers.current.set(e.pointerId, { ...pt, type: e.pointerType })
     const { tool, stylusOnly, view } = props.current
-    if (e.pointerType === 'pen') props.current.onPenDetected()
+    if (e.pointerType === 'pen') {
+      if (!penSeen.current) { penSeen.current = true; props.current.onPenDetected() }
+      // Palm rejection: if an accidental touch stroke was active when the stylus touched down, discard it and let the stylus win.
+      const prevG = gesture.current
+      if (prevG && (prevG.kind === 'draw' || prevG.kind === 'erase' || prevG.kind === 'pan')) {
+        const prevPtr = pointers.current.get(prevG.pointerId)
+        if (prevPtr?.type === 'touch') {
+          clearHold()
+          if (prevG.kind === 'draw') clearLive()
+          if (prevG.kind === 'erase') { erasing.current.clear(); redrawInk() }
+          if (prevG.kind !== 'pan') props.current.onPenUp()
+          release(prevG.pointerId)
+          gesture.current = null
+        }
+      }
+    }
+    // Ignore stray palm/finger touches while the stylus is actively drawing/erasing
+    if (e.pointerType === 'touch' && gesture.current && (gesture.current.kind === 'draw' || gesture.current.kind === 'erase')) {
+      const activePtr = pointers.current.get(gesture.current.pointerId)
+      if (activePtr?.type === 'pen') { e.preventDefault(); return }
+    }
     const touches = [...pointers.current.values()].filter((v) => v.type === 'touch').length
     if (e.pointerType === 'touch' && touches >= 2) { e.preventDefault(); return startPinch() }
     if (gesture.current) return
     const pagePt = toPage(view, pt.x, pt.y)
-    const touchPans = e.pointerType === 'touch' && stylusOnly
+    const touchPans = e.pointerType === 'touch' && (stylusOnly || penSeen.current)
     if (tool === 'pan' || touchPans) {
       e.preventDefault()
       capture(e.pointerId)

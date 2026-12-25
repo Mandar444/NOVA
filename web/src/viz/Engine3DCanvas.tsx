@@ -13,6 +13,8 @@ export interface Engine3DProps {
   projection?: EngProjection
   showEdges?: boolean
   showDims?: boolean
+  customContour?: [number, number][]
+  customDepth?: number
   functionId?: MathSurfaceId
   showAxes?: boolean
   resetTick?: number
@@ -42,7 +44,21 @@ function makeTextSprite(text: string, color = '#1e293b', bg = 'rgba(255,255,255,
   return sp
 }
 
-function buildEngineeringGeometry(shape: EngShape): { geo: THREE.BufferGeometry; dims: [string, [number, number, number]][] } {
+function buildEngineeringGeometry(shape: EngShape, customContour?: [number, number][], customDepth = 36): { geo: THREE.BufferGeometry; dims: [string, [number, number, number]][] } {
+  // Custom hand-drawn notebook sketch -> REAL extruded 3D solid!
+  if (shape === 'custom' && customContour && customContour.length >= 3) {
+    const s = new THREE.Shape()
+    s.moveTo(customContour[0][0], customContour[0][1])
+    for (let i = 1; i < customContour.length; i++) s.lineTo(customContour[i][0], customContour[i][1])
+    s.closePath()
+    const dUnits = Math.max(0.4, Math.min(4.0, customDepth / 18))
+    const geo = new THREE.ExtrudeGeometry(s, { depth: dUnits, bevelEnabled: false })
+    geo.translate(0, 0, -dUnits / 2)
+    return {
+      geo,
+      dims: [[`Depth = ${Math.round(customDepth)} mm`, [0, -2.2, dUnits / 2 + 0.35]]],
+    }
+  }
   // All coordinates scaled ~1 unit = 15 mm for clean orthographic framing
   if (shape === 'l_block') {
     const s = new THREE.Shape()
@@ -181,6 +197,8 @@ export default function Engine3DCanvas({
   projection = 'isometric',
   showEdges = true,
   showDims = true,
+  customContour,
+  customDepth = 36,
   functionId = 'paraboloid',
   showAxes = true,
   resetTick = 0,
@@ -244,7 +262,7 @@ export default function Engine3DCanvas({
       scene.add(grid)
       disposables.push(grid.geometry, grid.material as THREE.Material)
 
-      const { geo, dims } = buildEngineeringGeometry(shape)
+      const { geo, dims } = buildEngineeringGeometry(shape, customContour, customDepth)
       const mat = new THREE.MeshStandardMaterial({
         color: 0x3b82f6,
         metalness: 0.12,
@@ -334,7 +352,7 @@ export default function Engine3DCanvas({
       sceneRef.current = null
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [mode, shape, showEdges, showDims, functionId, showAxes])
+  }, [mode, shape, showEdges, showDims, customContour, customDepth, functionId, showAxes])
 
   useEffect(() => {
     const s = sceneRef.current

@@ -51,6 +51,107 @@ export const SHAPE_PARTS: Record<EngShape, { title: string; parts: PrimPart[]; d
       { kind: 'box', size: [22, 16, 36], pos: [-22, 16, 0] },
     ],
   },
+  custom: {
+    title: 'Your Sketch',
+    dims: 'Extruded 3D',
+    parts: [{ kind: 'box', size: [40, 40, 36], pos: [0, 0, 0] }],
+  },
+}
+
+/** Convert ANY hand-drawn notebook strokes into a clean centered 2D contour ([-2..2] range, Y-up for Three.js). */
+export function strokesToContour(strokePts: { x: number; y: number }[][], maxPts = 48): [number, number][] | null {
+  const flat: { x: number; y: number }[] = []
+  for (const s of strokePts) for (const p of s) flat.push(p)
+  if (flat.length < 3) return null
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const p of flat) {
+    if (p.x < minX) minX = p.x
+    if (p.x > maxX) maxX = p.x
+    if (p.y < minY) minY = p.y
+    if (p.y > maxY) maxY = p.y
+  }
+  const w = maxX - minX, h = maxY - minY
+  const span = Math.max(w, h)
+  if (span < 10) return null
+  const cx = (minX + maxX) / 2, cy = (minY + maxY) / 2
+  const scale = 3.6 / span
+  const step = Math.max(1, Math.floor(flat.length / maxPts))
+  const out: [number, number][] = []
+  for (let i = 0; i < flat.length; i += step) {
+    const p = flat[i]
+    const nx = (p.x - cx) * scale
+    const ny = -(p.y - cy) * scale // flip Y-down canvas -> Y-up 3D
+    if (!out.length || Math.hypot(nx - out[out.length - 1][0], ny - out[out.length - 1][1]) > 0.08) {
+      out.push([nx, ny])
+    }
+  }
+  return out.length >= 3 ? out : null
+}
+
+/** Project a custom extruded 2D contour into all 6 orthographic views (FRONT/BACK = exact sketch, sides = extruded depth). */
+export function buildCustomSixViewStrokes(
+  contour: [number, number][],
+  depthMm: number,
+  originX: number,
+  originY: number,
+  lib?: GlyphLibArg,
+  cellSize = 118,
+  gap = 28,
+): { title: string; strokes: [number, number][][]; colors: string[]; width: number; height: number; labels: { text: string; x: number; y: number }[] } {
+  let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity
+  for (const [x, y] of contour) {
+    minX = Math.min(minX, x); maxX = Math.max(maxX, x)
+    minY = Math.min(minY, y); maxY = Math.max(maxY, y)
+  }
+  const dUnits = Math.max(0.6, Math.min(3.4, depthMm / 18))
+  const scale = (cellSize - 28) / 4.2
+  const strokes: [number, number][][] = []
+  const colors: string[] = []
+  const labels: { text: string; x: number; y: number }[] = []
+  const titleText = `Your Sketch - 6 Views (D=${Math.round(depthMm)}mm)`
+  const tb = composeLines('', [titleText], { height: 18, width: 1.7, slant: 0, seed: 7 }, lib)
+  moveBlock(tb, originX, originY).forEach((s) => { strokes.push(s); colors.push(COL_TEXT) })
+  const gridTop = originY + Math.max(26, tb.h + 12)
+
+  ALL_SIX_VIEWS.forEach((name, idx) => {
+    const col = idx % 3, row = Math.floor(idx / 3)
+    const x0 = originX + col * (cellSize + gap)
+    const y0 = gridTop + row * (cellSize + gap + 26)
+    const cx = x0 + cellSize / 2, cy = y0 + cellSize / 2
+    strokes.push([[x0, y0], [x0 + cellSize, y0], [x0 + cellSize, y0 + cellSize], [x0, y0 + cellSize], [x0, y0]])
+    colors.push(COL_FRAME)
+
+    if (name === 'FRONT' || name === 'BACK') {
+      const fx = name === 'BACK' ? -1 : 1
+      const pts: [number, number][] = contour.map(([x, y]) => [cx + fx * x * scale, cy - y * scale])
+      pts.push(pts[0])
+      strokes.push(pts)
+      colors.push(COL_VISIBLE)
+    } else if (name === 'TOP' || name === 'BOTTOM') {
+      const xL = cx + minX * scale, xR = cx + maxX * scale
+      const yT = cy - (dUnits / 2) * scale, yB = cy + (dUnits / 2) * scale
+      strokes.push([[xL, yT], [xR, yT], [xR, yB], [xL, yB], [xL, yT]])
+      colors.push(COL_VISIBLE)
+    } else {
+      const xL = cx - (dUnits / 2) * scale, xR = cx + (dUnits / 2) * scale
+      const yT = cy - maxY * scale, yB = cy - minY * scale
+      strokes.push([[xL, yT], [xR, yT], [xR, yB], [xL, yB], [xL, yT]])
+      colors.push(COL_VISIBLE)
+    }
+    const lb = composeLines('', [name], { height: 14, width: 1.5, slant: 0, seed: 13 + idx }, lib)
+    const lx = x0 + (cellSize - lb.w) / 2, ly = y0 + cellSize + 6
+    moveBlock(lb, lx, ly).forEach((s) => { strokes.push(s); colors.push(COL_TEXT) })
+    labels.push({ text: name, x: lx, y: ly })
+  })
+
+  return {
+    title: titleText,
+    strokes,
+    colors,
+    width: 3 * cellSize + 2 * gap,
+    height: (gridTop - originY) + 2 * (cellSize + 26) + gap,
+    labels,
+  }
 }
 
 function edgesOfPart(p: PrimPart): Seg3[] {

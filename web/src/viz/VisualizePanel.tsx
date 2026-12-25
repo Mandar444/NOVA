@@ -21,12 +21,15 @@ interface Props {
   initial?: VizConfig | null
   onClose: () => void
   onAskTutor: (prompt: string) => void
-  onStampSixViews?: (shape: EngShape) => void
+  onStampSixViews?: (shape: EngShape, customContour?: [number, number][], customDepth?: number) => void
+  onStampCircuit?: (summary: string, lines: string[]) => void
 }
 
-export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews }: Props) {
+export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews, onStampCircuit }: Props) {
   const [tab, setTab] = useState<VisualizationType>(initial?.visualizationType ?? 'engineering_3d')
   const [shape, setShape] = useState<EngShape>(initial?.visualizationType === 'engineering_3d' ? initial.shape : 'l_block')
+  const [customContour] = useState<[number, number][] | undefined>(initial?.visualizationType === 'engineering_3d' ? initial.customContour : undefined)
+  const [customDepth, setCustomDepth] = useState<number>(initial?.visualizationType === 'engineering_3d' ? (initial.customDepth ?? 36) : 36)
   const [projection, setProjection] = useState<EngProjection>(initial?.visualizationType === 'engineering_3d' ? initial.projection : 'isometric')
   const [showEdges, setShowEdges] = useState(initial?.visualizationType === 'engineering_3d' ? (initial.showEdges ?? true) : true)
   const [showDims, setShowDims] = useState(initial?.visualizationType === 'engineering_3d' ? (initial.showDims ?? true) : true)
@@ -59,6 +62,9 @@ export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews }
           <>
             <div className="viz-row">
               <div className="viz-pills" role="group" aria-label="Shape selector">
+                {customContour && (
+                  <button className={`chip sm ${shape === 'custom' ? 'on' : ''}`} onClick={() => setShape('custom')}>My Sketch</button>
+                )}
                 {ENG_SHAPES.map((s) => (
                   <button key={s.id} className={`chip sm ${shape === s.id ? 'on' : ''}`} onClick={() => setShape(s.id)}>{s.label}</button>
                 ))}
@@ -71,6 +77,8 @@ export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews }
                 projection={projection}
                 showEdges={showEdges}
                 showDims={showDims}
+                customContour={customContour}
+                customDepth={customDepth}
                 resetTick={resetTick}
               />
             </Suspense>
@@ -86,9 +94,16 @@ export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews }
               <label><input type="checkbox" checked={showDims} onChange={(e) => setShowDims(e.target.checked)} /> Dimensions</label>
               <button className="chip sm" onClick={() => { setProjection('isometric'); setResetTick((t) => t + 1) }}>Reset Camera</button>
               {onStampSixViews && (
-                <button className="chip sm on" data-testid="stamp-six-views" onClick={() => onStampSixViews(shape)}>✍ Draw 6 Views on Page</button>
+                <button className="chip sm on" data-testid="stamp-six-views" onClick={() => onStampSixViews(shape, shape === 'custom' ? customContour : undefined, customDepth)}>✍ Draw 6 Views on Page</button>
               )}
             </div>
+            {shape === 'custom' && customContour && (
+              <div className="viz-row viz-toggles">
+                <label style={{ flex: 1 }}>Extrude depth: <b>{customDepth} mm</b>
+                  <input type="range" min="10" max="72" value={customDepth} onChange={(e) => setCustomDepth(Number(e.target.value))} style={{ width: 150, marginLeft: 8 }} />
+                </label>
+              </div>
+            )}
             <div className="viz-caption">{curShape.summary} · OrthographicCamera · Active view: <b>{projection}</b></div>
             <div className="viz-chips" role="group" aria-label="Engineering 3D tutor actions">
               <button className="chip sm" onClick={() => { setProjection('front'); onAskTutor(`Viewing the Front View (orthographic) of ${curShape.label}. Explain what edges and surfaces are visible in this projection.`) }}>Show Front View</button>
@@ -138,6 +153,7 @@ export function VisualizePanel({ initial, onClose, onAskTutor, onStampSixViews }
             r2={circuit.r2}
             onChange={setCircuit}
             onAskTutor={onAskTutor}
+            onStampCircuit={onStampCircuit}
           />
         )}
       </div>

@@ -12,10 +12,11 @@ interface Props {
   r2: number
   onChange: (next: { mode: CircuitMode; voltage: number; r1: number; r2: number }) => void
   onAskTutor: (prompt: string) => void
+  onStampCircuit?: (summary: string, lines: string[]) => void
   onResult?: (res: CircuitResult) => void
 }
 
-export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor }: Props) {
+export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor, onStampCircuit }: Props) {
   const [highlight, setHighlight] = useState<'none' | 'battery' | 'r1' | 'r2' | 'path'>('path')
   const [netPresetId, setNetPresetId] = useState<null | 'bulb_meter' | 'mixed_sp'>(null)
   const [netComps, setNetComps] = useState<NetComponent[]>(NET_PRESETS[0].components)
@@ -68,6 +69,9 @@ export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor }: Prop
 
   return (
     <div className="circuit-lab" data-testid="circuit-lab">
+      <div className="viz-caption" style={{ background: '#f1f5f9', padding: '5px 8px', borderRadius: 8 }}>
+        <b>Quick guide:</b> Pick a circuit type (or flip the switch on <b>Bulb + Meter</b>), edit <b>V</b> &amp; <b>Ω</b> below to watch current live, then tap <b>Draw Calculation on Page</b>.
+      </div>
       <div className="viz-row">
         <div className="ask-seg" role="radiogroup" aria-label="Circuit type">
           <button role="radio" aria-checked={!netPresetId && mode === 'series'} className={!netPresetId && mode === 'series' ? 'on' : ''} onClick={() => switchMode('series')}>Series</button>
@@ -168,6 +172,26 @@ export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor }: Prop
           </div>
           <div className="viz-chips">
             {netPresetId === 'bulb_meter' && <button className="chip sm" onClick={() => toggleSwitch('S1')}>{(netComps.find((c) => c.id === 'S1')?.closed ?? true) ? 'Open Switch (Turn Bulb Off)' : 'Close Switch (Turn Bulb On)'}</button>}
+            {onStampCircuit && netSol.valid && (
+              <button className="chip sm on" onClick={() => {
+                const label = NET_PRESETS.find((x) => x.id === netPresetId)?.label ?? 'Circuit'
+                const v = netComps.find((c) => c.id === 'V1')?.value ?? 12
+                const lines = netPresetId === 'bulb_meter'
+                  ? [
+                      `V = ${fmtN(v)} V, Switch = ${(netComps.find((c) => c.id === 'S1')?.closed ?? true) ? 'ON' : 'OFF'}`,
+                      `R_eq = ${netSol.equivalentResistance ? `${fmtN(netSol.equivalentResistance)} Ω` : '∞ (open)'}`,
+                      `Ammeter A1 = ${fmtN(Math.abs(netSol.branchCurrents.A1 ?? 0))} A`,
+                      `Voltmeter (Bulb) = ${fmtN(Math.abs(netSol.componentVoltages.B1 ?? 0))} V, Power = ${fmtN(netSol.bulbPower.B1 ?? 0)} W`,
+                    ]
+                  : [
+                      `V = ${fmtN(v)} V, R1 = ${fmtN(netComps.find((c) => c.id === 'R1')?.value ?? 2)} Ω, R2 = ${fmtN(netComps.find((c) => c.id === 'R2')?.value ?? 6)} Ω, R3 = ${fmtN(netComps.find((c) => c.id === 'R3')?.value ?? 3)} Ω`,
+                      `R_parallel = (R2 * R3) / (R2 + R3), R_eq = ${fmtN(netSol.equivalentResistance ?? 0)} Ω`,
+                      `Ammeter A1 (Total I) = ${fmtN(netSol.totalCurrent)} A`,
+                      `I2 = ${fmtN(Math.abs(netSol.branchCurrents.R2 ?? 0))} A, I3 = ${fmtN(Math.abs(netSol.branchCurrents.R3 ?? 0))} A`,
+                    ]
+                onStampCircuit(label, lines)
+              }}>✍ Draw Calculation on Page</button>
+            )}
             <button className="chip sm" onClick={() => onAskTutor(`Explain this ${netPresetId === 'bulb_meter' ? '12V circuit with switch, ammeter, 4Ω resistor, 2Ω bulb, and parallel voltmeter' : '12V mixed series-parallel circuit (2Ω in series with 6Ω || 3Ω)'}. What happens to the ammeter and branch currents?`)}>Explain This Circuit</button>
           </div>
         </>
@@ -290,6 +314,24 @@ export function CircuitLab({ mode, voltage, r1, r2, onChange, onAskTutor }: Prop
       )}
 
       <div className="viz-chips" role="group" aria-label="Circuit tutor actions">
+        {onStampCircuit && res.valid && (
+          <button className="chip sm on" onClick={() => {
+            const lines = mode === 'series'
+              ? [
+                  `Series: V = ${fmtN(res.voltage)} V, R1 = ${fmtN(res.r1)} Ω, R2 = ${fmtN(res.r2)} Ω`,
+                  `R_eq = R1 + R2 = ${fmtN(res.rTotal)} Ω`,
+                  `I = V / R_eq = ${fmtN(res.iTotal)} A (same everywhere)`,
+                  `V1 = ${fmtN(res.v1)} V, V2 = ${fmtN(res.v2)} V`,
+                ]
+              : [
+                  `Parallel: V = ${fmtN(res.voltage)} V, R1 = ${fmtN(res.r1)} Ω, R2 = ${fmtN(res.r2)} Ω`,
+                  `1/R_eq = 1/${fmtN(res.r1)} + 1/${fmtN(res.r2)} -> R_eq = ${fmtN(res.rTotal)} Ω`,
+                  `I1 = ${fmtN(res.i1)} A, I2 = ${fmtN(res.i2)} A`,
+                  `I_total = I1 + I2 = ${fmtN(res.iTotal)} A`,
+                ]
+            onStampCircuit(`${mode === 'series' ? 'Series' : 'Parallel'} Circuit`, lines)
+          }}>✍ Draw Calculation on Page</button>
+        )}
         <button className="chip sm" onClick={() => onAskTutor(`Explain this ${mode} circuit with V=${rawV}V, R1=${rawR1}Ω, R2=${rawR2}Ω (Req=${fmtN(res.rTotal)}Ω, I=${fmtN(res.iTotal)}A).`)}>Explain This Circuit</button>
         <button className="chip sm" onClick={() => onAskTutor(`In a ${mode} circuit with V=${rawV}V, R1=${rawR1}Ω, R2=${rawR2}Ω, why ${mode === 'series' ? 'does the same current flow through both resistors while voltage splits' : 'does total resistance drop below the smallest resistor while current splits'}?`)}>Why Does This Happen?</button>
         <button className="chip sm" onClick={() => onAskTutor(`Show the step-by-step calculation for this ${mode} circuit: V=${rawV}V, R1=${rawR1}Ω, R2=${rawR2}Ω.`)}>Show Calculation</button>

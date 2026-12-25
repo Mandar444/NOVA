@@ -202,7 +202,7 @@ export function useNova(o: Options) {
     }
     opts.current.dispatch({ type: 'applyTutorBatch', pageId: now.id, contentRevision: now.contentRevision, batchId, objects: [obj], turns: [], regionScoped: true })
     if (!optsArg?.silent) opts.current.onBatchApplied(1, batchId)
-    const spoken = item.checkIn ? `${item.explain} ${item.checkIn}` : item.explain
+    const spoken = item.explain
     if (optsArg?.speakIt !== false && (opts.current.speechEnabled || voiceRepliesOn())) {
       void speak(spoken, `step:${sess.id}:${idx}`)
     }
@@ -265,7 +265,7 @@ export function useNova(o: Options) {
     if (!s) return
     const item = s.steps[s.current]
     if (!item) return
-    const text = item.checkIn ? `${item.explain} ${item.checkIn}` : item.explain
+    const text = item.explain
     void speak(text, `step:${s.id}:${s.current}:r${Date.now()}`)
     const upd = { ...s, paused: false, lastSpoken: text }
     stepSessionRef.current = upd
@@ -576,25 +576,8 @@ export function useNova(o: Options) {
       // older answers for this line are cleared below; everything else NOVA wrote is an obstacle (no overlaps)
       const others = { ...now, tutorObjects: now.tutorObjects.filter((t) => !(t.anchorRegionId === regionId && t.status !== 'active')), regions: now.regions.filter((r) => r.id !== regionId) }
       for (const t of now.tutorObjects) if (t.anchorRegionId === regionId && t.status === 'active' && t.action.type === 'write_ink' && !t.id.startsWith(id)) opts.current.dispatch({ type: 'dismissTutor', pageId: now.id, id: t.id })
-      // Synchronized step-by-step tutor loop: write 1 step -> speak 1 step -> pause & check-in (never dump all steps at once).
-      if (res.steps.length > 1) {
-        const started = startStepSession({
-          id,
-          pageId: now.id,
-          regionId,
-          sourceHash,
-          title: '',
-          problemText: text,
-          lines: res.steps,
-          notes: res.notes,
-          moves: res.moves,
-          fullExplanation: res.message ?? undefined,
-          style,
-          anchorBounds: cur.bounds,
-          speakNow: true,
-        })
-        if (started) return true
-      }
+      // Full solution writes ALL steps directly onto the canvas (no forced step-by-step interruption).
+      // Step-by-step write -> speak -> check-in runs only when the student asks to "Explain" or steps explicitly.
       let strokes: [number, number][][]
       let colors: string[] | undefined
       let notesObj: TutorObject | undefined
@@ -1082,8 +1065,11 @@ export function useNova(o: Options) {
     for (let k = 0; k < fresh.length; k++) {
       let a = fresh[k]
       if (a.type !== 'write_lines' && a.type !== 'write_table' && a.type !== 'draw_figure') continue
-      // Multi-line solution from tutor -> synchronized 1-step-at-a-time write -> speak -> check-in loop!
-      if (a.type === 'write_lines' && a.lines.length > 1 && payload.intent !== 'hint') {
+      // Explain -> synchronized 1-step-at-a-time write -> speak -> check-in loop!
+      // Full solution / Hint / Ask (full worked solution) write directly without forcing step-by-step.
+      const wantsFull = /full\s+(?:worked\s+)?solution|all\s+steps/i.test(payload.question ?? '')
+      const isStepDoubt = /^Doubt on Step \d+/i.test(payload.question ?? '')
+      if (a.type === 'write_lines' && a.lines.length > 1 && payload.intent === 'explain' && !wantsFull && !isStepDoubt) {
         const src0 = sourceOf(a.anchorRegionId)
         const started = startStepSession({
           id: `${ctx.requestId}:${k}`,

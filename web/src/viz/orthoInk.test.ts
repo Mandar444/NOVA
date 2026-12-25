@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { ALL_SIX_VIEWS, SHAPE_PARTS, buildSixViewNotebookStrokes, projectAllSixViews } from './orthoInk'
+import { ALL_SIX_VIEWS, SHAPE_PARTS, buildCustomSixViewStrokes, buildSixViewNotebookStrokes, projectAllSixViews, strokesToContour } from './orthoInk'
 
 describe('6-view orthographic ink projector', () => {
   it('projects L-Block into all 6 standard orthographic views with deduplicated edges', () => {
@@ -33,5 +33,17 @@ describe('6-view orthographic ink projector', () => {
     const views = projectAllSixViews([{ kind: 'wedge', size: [40, 30, 20], pos: [0, 0, 0] }])
     expect(views).toHaveLength(6)
     expect(views.find((v) => v.name === 'FRONT')!.segments).toHaveLength(3)
+  })
+
+  it('extrudes any arbitrary user-drawn sketch contour into 6 orthographic views', () => {
+    const house = [[
+      { x: 0, y: 100 }, { x: 100, y: 100 }, { x: 100, y: 40 }, { x: 50, y: 0 }, { x: 0, y: 40 },
+    ]]
+    const contour = strokesToContour(house)
+    expect(contour).not.toBeNull()
+    expect(contour!.length).toBeGreaterThanOrEqual(4)
+    const out = buildCustomSixViewStrokes(contour!, 36, 40, 40)
+    expect(out.strokes.length).toBeGreaterThan(10)
+    expect(out.labels.map((l) => l.text)).toEqual(['FRONT', 'TOP', 'RIGHT', 'BACK', 'BOTTOM', 'LEFT'])
   })
 })

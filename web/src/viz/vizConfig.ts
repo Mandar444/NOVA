@@ -2,13 +2,13 @@
 // AI may ONLY select from these whitelisted types/params — arbitrary AI-generated code is never executed.
 
 export type VisualizationType = 'engineering_3d' | 'math_3d' | 'electrical_circuit'
-export type EngShape = 'l_block' | 'cube' | 'cuboid' | 'cylinder' | 'stepped_block'
+export type EngShape = 'l_block' | 'cube' | 'cuboid' | 'cylinder' | 'stepped_block' | 'custom'
 export type EngProjection = 'isometric' | 'front' | 'top' | 'side' | 'free'
 export type MathSurfaceId = 'paraboloid' | 'saddle' | 'plane'
 export type CircuitMode = 'series' | 'parallel'
 
 export type VizConfig =
-  | { visualizationType: 'engineering_3d'; shape: EngShape; projection: EngProjection; showEdges?: boolean; showDims?: boolean }
+  | { visualizationType: 'engineering_3d'; shape: EngShape; projection: EngProjection; showEdges?: boolean; showDims?: boolean; customContour?: [number, number][]; customDepth?: number }
   | { visualizationType: 'math_3d'; functionId: MathSurfaceId; showAxes?: boolean }
   | { visualizationType: 'electrical_circuit'; mode: CircuitMode; voltage: number; r1: number; r2: number }
 
