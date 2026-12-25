@@ -150,6 +150,7 @@ class BharatCodeClient:
     async def generate(
         self, instructions: str, text: str, images: list[str] | None = None, max_tokens: int | None = None, request_id: str | None = None,
         effort: str | None = None, temperature: float | None = None,
+        model_override: str | None = None, timeout_s: float | None = None,
     ) -> ModelReply:
         if not settings.key_configured:
             raise ApiError("AUTH_REQUIRED", "No BharatCode key is configured on the server. Add it to server/.env.", request_id, retryable=False)
@@ -162,16 +163,17 @@ class BharatCodeClient:
         started = time.perf_counter()
         for attempt in range(2):
             body = builder(instructions, text, images, max_tokens, reasoning_off, effort, temperature)
+            if model_override:
+                body["model"] = model_override
             t_call = time.perf_counter()
             left = remaining_s()
             if left is not None and left < 0.5:
                 record_call(0, timed_out=True)
                 raise ApiError("TIMEOUT", "NOVA ran out of time for this line.", request_id)
+            cap = min(settings.provider_timeout_s, timeout_s) if timeout_s else settings.provider_timeout_s
+            effective_timeout = min(cap, left) if left is not None else cap
             try:
-                if left is None:
-                    resp = await self._http().post(path, headers=self._headers(), json=body)
-                else:
-                    resp = await asyncio.wait_for(self._http().post(path, headers=self._headers(), json=body), timeout=min(settings.provider_timeout_s, left))
+                resp = await asyncio.wait_for(self._http().post(path, headers=self._headers(), json=body), timeout=effective_timeout)
             except (httpx.TimeoutException, asyncio.TimeoutError):
                 record_call(int((time.perf_counter() - t_call) * 1000), timed_out=True)
                 raise ApiError("TIMEOUT", "The model took too long to respond.", request_id)

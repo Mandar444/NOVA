@@ -63,6 +63,55 @@ def _has_unevaluated(expr, sp) -> bool:
     return expr.has(sp.Integral, sp.Limit, sp.Sum, sp.Derivative)
 
 
+def verify_indefinite_integral(integral_text: str, candidate_answer: str) -> bool:
+    """Differentiate the proposed antiderivative and compare against the original integrand (exact SymPy check)."""
+    try:
+        import sympy as sp
+
+        core = integral_text.strip().rstrip("=").strip()
+        if "∫" not in core and "integral" not in core.lower():
+            return False
+        after = core.split("∫", 1)[1] if "∫" in core else re.split(r"\bintegral\b", core, 1, flags=re.I)[1]
+        # Must be indefinite (no _lo^hi bounds)
+        if re.match(r"^\s*_", after):
+            return False
+        m = re.search(r"(?<![A-Za-z])d([a-zθ])\s*$", after.strip())
+        if not m:
+            return False
+        vname = GREEK.get(m.group(1), m.group(1))
+        v = sp.Symbol(vname, real=True)
+        body_text = re.sub(r"\s*d[a-zθ]\s*$", "", after.strip())
+        body_expr, _ = parse_side(tokenize(body_text), sp)
+        ans_clean = re.sub(r"\s*\+\s*C\s*$", "", candidate_answer.strip(), flags=re.I)
+        cand_expr, _ = parse_side(tokenize(ans_clean), sp)
+        diff = sp.simplify(sp.trigsimp(sp.diff(cand_expr, v) - body_expr))
+        return diff == 0
+    except Exception:
+        return False
+
+
+def verify_equation_root(equation_text: str, root_text: str) -> bool:
+    """Substitute a candidate root (e.g. 'x = 16/3' or '16/3') into the equation and check lhs - rhs == 0."""
+    try:
+        import sympy as sp
+
+        toks = tokenize(equation_text)
+        rels = [k for k, t in enumerate(toks) if t[0] == "rel" and t[1] == "="]
+        if len(rels) != 1:
+            return False
+        l, _ = parse_side(toks[: rels[0]], sp)
+        r, _ = parse_side(toks[rels[0] + 1 :], sp)
+        expr = l - r
+        if len(expr.free_symbols) != 1:
+            return False
+        v = next(iter(expr.free_symbols))
+        val_str = root_text.split("=", 1)[1].strip() if "=" in root_text else root_text.strip()
+        val_expr, _ = parse_side(tokenize(val_str), sp)
+        return sp.simplify(sp.trigsimp(expr.subs(v, val_expr))) == 0
+    except Exception:
+        return False
+
+
 def tokenize(text: str) -> list[tuple[str, str]]:
     if len(text) > MAX_CHARS:
         raise SolveError("The line is too long.")
@@ -343,6 +392,9 @@ class _P:
         res = sp.integrate(body, v)
         if _has_unevaluated(res, sp):
             raise SolveError("NOVA can't find this integral in closed form.")
+        # Proof-by-differentiation: never return an indefinite integral unless d/dv(result) == integrand.
+        if sp.simplify(sp.trigsimp(sp.diff(res, v) - body)) != 0:
+            raise SolveError("NOVA couldn't verify this integral by differentiation.")
         return res
 
     def function(self, name):

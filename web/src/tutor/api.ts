@@ -180,6 +180,9 @@ export interface TutorPayload {
   regionIds: string[]
   pageLines?: { regionId: string; text: string; accepted: boolean }[]
   exam?: { id?: string; number: string; text: string; answer: string; reveal: boolean } | null
+  level?: 'beginner' | 'intermediate' | 'advanced'
+  language?: 'en' | 'hi' | 'hinglish'
+  teachMode?: 'learn' | 'solve'
 }
 
 export const api = {

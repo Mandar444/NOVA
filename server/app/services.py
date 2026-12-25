@@ -24,7 +24,8 @@ from .maths.graph import graph
 from .maths.linear import MathError, check_step, fmt, is_isolated, parse_equation, solution_set
 from .maths.solve import SolveError, _RAW_SYMPY, run as solve_run, tokenize as solve_tokenize, verify_content
 from .maths.steps import explained_steps, next_step, solution_steps
-from .providers.bharatcode import parse_json_object, provider
+from .timing import remaining_s
+from .providers.bharatcode import BharatCodeClient, parse_json_object, provider
 from .providers.prompts import TEACH_INSTRUCTIONS, PRACTICE_INSTRUCTIONS, SOLVE_ANY_INSTRUCTIONS, EXAM_NOTE, EXAM_REVIEW, PAPER_INSTRUCTIONS, RECOGNIZE_INSTRUCTIONS, RECOGNIZE_USER, TUTOR_INSTRUCTIONS
 from .schemas.models import (
     Action,
@@ -119,8 +120,31 @@ def _norm_reading(s: str) -> str:
 # ------------------------------------------------------------ recognition
 
 
+VISION_FALLBACK_MODEL = os.environ.get("NOVA_VISION_FALLBACK_MODEL", "qwen4-35b-a3b").strip()
+VISION_PRIMARY_TIMEOUT_S = float(os.environ.get("NOVA_VISION_PRIMARY_TIMEOUT_S", "18"))
+
+
 async def _read_once(images: list[str], user: str, rid: str, temperature: float) -> dict:
-    reply = await provider.generate(RECOGNIZE_INSTRUCTIONS, user, images, max_tokens=700 if not RECOGNIZE_EFFORT else 3000, request_id=rid, effort=RECOGNIZE_EFFORT, temperature=temperature)
+    max_tok = 700 if not RECOGNIZE_EFFORT else 3000
+    used_model = settings.model
+    if isinstance(provider, BharatCodeClient) and VISION_FALLBACK_MODEL and VISION_FALLBACK_MODEL != settings.model:
+        try:
+            reply = await provider.generate(
+                RECOGNIZE_INSTRUCTIONS, user, images, max_tokens=max_tok, request_id=rid,
+                effort=RECOGNIZE_EFFORT, temperature=temperature, timeout_s=VISION_PRIMARY_TIMEOUT_S,
+            )
+        except ApiError as e:
+            left = remaining_s()
+            if e.code not in ("TIMEOUT", "MODEL_BUSY", "PROVIDER_ERROR") or (left is not None and left < 3.0):
+                raise
+            log.warning("vision primary %s failed (%s); failing over to %s", settings.model, e.code, VISION_FALLBACK_MODEL)
+            used_model = VISION_FALLBACK_MODEL
+            reply = await provider.generate(
+                RECOGNIZE_INSTRUCTIONS, user, images, max_tokens=max_tok, request_id=rid,
+                effort=RECOGNIZE_EFFORT, temperature=temperature, model_override=VISION_FALLBACK_MODEL, timeout_s=25.0,
+            )
+    else:
+        reply = await provider.generate(RECOGNIZE_INSTRUCTIONS, user, images, max_tokens=max_tok, request_id=rid, effort=RECOGNIZE_EFFORT, temperature=temperature)
     if reply.incomplete:
         raise ApiError("INVALID_MODEL_OUTPUT", "The model's reading was cut off. Retry.", rid)
     try:
@@ -129,6 +153,7 @@ async def _read_once(images: list[str], user: str, rid: str, temperature: float)
         log.warning("unparseable recognition output: %r", reply.text[:300])
         raise ApiError("INVALID_MODEL_OUTPUT", "The model did not return a readable transcription. Retry.", rid)
     obj["_latency"] = reply.latency_ms
+    obj["_model"] = used_model
     return obj
 
 
@@ -199,7 +224,7 @@ async def recognize(req: RecognizeRequest) -> RecognizeResponse:
     }.get(status)
     return RecognizeResponse(
         context=req.context, status=status, rawText=raw, alternatives=alts, needsClarification=needs,
-        note=note, model=settings.model, latencyMs=latency,
+        note=note, model=str(ok[0].get("_model", settings.model)), latencyMs=latency,
     )
 
 
@@ -341,11 +366,62 @@ def _build_prompt(req: TutorRequest, known: set[str], check: CheckResponse | Non
         "solution": "TEACHING MODE: solution. Give the complete ordered worked solution, one step per line with its reason; hold nothing back.",
         "next": "TEACHING MODE: next step. Give exactly ONE next line as a write_equation (the very next step from their current line) and one short sentence saying why. Do not go further, do not give the final answer unless this single step reaches it.",
     }[teaching_mode(req)])
+    # ---- Adaptive level, language, repeated confusion, resume, and Learn Together mode
+    level = getattr(req, "level", "beginner")
+    lines.append({
+        "beginner": "STUDENT LEVEL: beginner. Use simple everyday language, familiar analogies, and minimal jargon. Define any unfamiliar term before using it.",
+        "intermediate": "STUDENT LEVEL: intermediate. Explain mathematical operations, formulas, and clear step-by-step reasoning.",
+        "advanced": "STUDENT LEVEL: advanced. Be concise and technical using proper mathematical notation.",
+    }[level])
+    lang = _effective_language(req)
+    if lang == "hi":
+        lines.append("LANGUAGE: Hindi (Devanagari script). Explain warmly and naturally in Hindi while keeping every mathematical expression, symbol, and number exact.")
+    elif lang == "hinglish":
+        lines.append("LANGUAGE: Hinglish (natural conversational Hindi in Roman letters + English maths terms, e.g. 'Koi problem nahi! Ise simple example se samajhte hain.'). Keep every mathematical expression and number exact.")
+    if getattr(req, "teachMode", None) == "learn" and teaching_mode(req) != "solution":
+        lines.append("LEARN TOGETHER MODE: guide the student ONE step at a time. Ask what operation or move they want to try next, offer a gentle nudge, and celebrate correct ideas. Never dump the whole solution.")
+    q_text = req.question or ""
+    if _STUCK_RE.search(q_text):
+        lines.append(
+            "ADAPTIVE RECOVERY (student is still confused): DO NOT repeat the previous explanation. "
+            "1) Name the exact concept causing difficulty. 2) Use a completely DIFFERENT approach or everyday analogy. "
+            "3) Give ONE tiny simple example. 4) Connect it back to their active problem. 5) End with one short optional check question."
+        )
+    if _RESUME_RE.search(q_text) and (req.problem or req.current):
+        active = (req.current or req.problem).text  # type: ignore[union-attr]
+        lines.append(f"RESUME LESSON: the student is ready to return from their side question. Smoothly resume the active problem ({active}) from the next appropriate step.")
+    if _WRONG_GUESS_RE.search(q_text):
+        lines.append("STUDENT ATTEMPT: check the student's proposed answer carefully against the active equation/CHECK RESULT. If wrong, never agree — kindly demonstrate the error by substitution and explain the misconception.")
     if req.exam:
         note = EXAM_REVIEW if req.exam.reveal else EXAM_NOTE
         lines.append(note.format(number=req.exam.number, text=req.exam.text, answer=req.exam.answer))
     lines.append(f"QUESTION: {req.question or '(no question typed; give the most useful single hint for the intent)'}")
     return "\n".join(lines)
+
+
+_HINDI_SCRIPT_RE = re.compile(r"[\u0900-\u097f]")
+_HINDI_REQ_RE = re.compile(r"\b(in hindi|hindi mein|hindi me|हिन्दी|हिंदी)\b", re.IGNORECASE)
+_HINGLISH_RE = re.compile(r"\b(samjhao|samajh nahi|samjha do|mujhe|ye step|kaise|kyu|kyun|batao|nahi aaya|matlab)\b", re.IGNORECASE)
+_STUCK_RE = re.compile(r"\b(still don['’]?t understand|don['’]?t get it|still confused|explain simpler|samajh nahi|not clear|didn['’]?t understand|i['’]?m lost)\b", re.IGNORECASE)
+_RESUME_RE = re.compile(r"\b(ok(?:ay)?,?\s*continue|continue|back to (?:the |my )?(?:problem|question)|resume|let['’]?s go back|ab aage)\b", re.IGNORECASE)
+_WRONG_GUESS_RE = re.compile(r"(?:is it|answer is|i think|i got|equals?|=)\s*-?\d+", re.IGNORECASE)
+_INTERNAL_LEAK_RE = re.compile(r"^\s*(?:ask (?:the )?student to|instruction:|note to tutor:|system:).*$", re.IGNORECASE | re.MULTILINE)
+
+
+def _effective_language(req: TutorRequest) -> str:
+    q = req.question or ""
+    if _HINDI_SCRIPT_RE.search(q) or _HINDI_REQ_RE.search(q):
+        return "hi"
+    if _HINGLISH_RE.search(q):
+        return "hinglish"
+    return getattr(req, "language", "en")
+
+
+def _strip_internal_instructions(text: str | None) -> str | None:
+    if not text:
+        return text
+    cleaned = _INTERNAL_LEAK_RE.sub("", text).strip()
+    return re.sub(r"\s{2,}", " ", cleaned) if cleaned else None
 
 
 _WRITE_QUESTION = re.compile(r"^\s*(please\s+)?(write|copy|put)\s+(down\s+)?(this|the|my)\s+question\b", re.IGNORECASE)
@@ -380,9 +456,11 @@ def teaching_mode(req: TutorRequest) -> str:
     A test question that has not been revealed is always hint."""
     if req.exam and not req.exam.reveal:
         return "hint"
+    if req.intent == "hint":
+        return "hint"
     if req.intent == "complete" and not wants_full_solution(req):
         return "next"  # Next step: exactly one checked step, never the whole solution
-    if wants_full_solution(req) or (req.exam and req.exam.reveal):
+    if wants_full_solution(req) or (req.exam and req.exam.reveal) or (getattr(req, "teachMode", None) == "solve" and req.intent != "explain"):
         return "solution"
     if req.intent == "explain" or (req.intent == "ask" and _EXPLAIN_Q.search(req.question or "")):  # a typed question decides; the Hint button stays a hint
         return "explain"
@@ -1015,7 +1093,7 @@ async def _teach(req: TutorRequest, known: set[str], rid: str, done) -> TutorRes
 
 async def _ask_model(req: TutorRequest, known: set[str], check: CheckResponse | None, values: list | tuple = ()) -> tuple[str, list[dict], str]:
     rid = str(req.context.requestId)
-    reply = await provider.generate(TUTOR_INSTRUCTIONS, _build_prompt(req, known, check), max_tokens=800 if wants_full_solution(req) else 600, request_id=rid)
+    reply = await provider.generate(TUTOR_INSTRUCTIONS, _build_prompt(req, known, check), max_tokens=1200 if wants_full_solution(req) else 900, request_id=rid)
     if reply.incomplete:
         raise ApiError("INVALID_MODEL_OUTPUT", "The tutor reply was cut off. Retry.", rid)
     try:
@@ -1023,15 +1101,16 @@ async def _ask_model(req: TutorRequest, known: set[str], check: CheckResponse | 
     except ValueError:
         raise ApiError("INVALID_MODEL_OUTPUT", "The tutor reply could not be read. Retry.", rid)
     vals = [v for v in values if v]
-    say0, nxt0 = clean_text(obj.get("say"), 260), clean_text(obj.get("next"), 200)
+    say0 = _strip_internal_instructions(clean_text(obj.get("say"), 320))
+    nxt0 = _strip_internal_instructions(clean_text(obj.get("next"), 220))
     say, nxt = _hint_text(req, say0, vals), _hint_text(req, nxt0, vals)
     if (say0 or nxt0) and not (say or nxt):
         nxt = _TRY_IT
     elif nxt0 and not nxt:
         nxt = _TRY_IT
-    legacy = clean_text(obj.get("explanation"), 400)
+    legacy = _strip_internal_instructions(clean_text(obj.get("explanation"), 500))
     explanation = " ".join(x for x in (say, nxt) if x) or _hint_text(req, legacy, vals) or (_TRY_IT if legacy else "")
-    _DETAIL.set(_hint_text(req, clean_text(obj.get("detail"), 900), vals) or None)
+    _DETAIL.set(_strip_internal_instructions(_hint_text(req, clean_text(obj.get("detail"), 1000), vals)) or None)
     _NOTE.set(say if say and nxt else None)  # the page shows the focused point; the chat also has the next step
     if not explanation:
         raise ApiError("INVALID_MODEL_OUTPUT", "The tutor reply was empty. Retry.", rid)
@@ -1214,7 +1293,7 @@ async def tutor(req: TutorRequest) -> TutorResponse:
                     acts = _validate_actions(raw, step_req, known, None, raw_ans)
                     return done("Model-guided next step (not engine-checked): " + expl, acts, verified="model", model=model)
                 except ApiError:
-                    return done(f"NOVA can't finish this line exactly: {r.message or 'unsupported form'}", [], verified="none")
+                    return done("Couldn't reach NOVA's tutor for the next step right now. Try Hint or Retry.", [], verified="none")
             act = _action_adapter.validate_python({"id": f"{rid}:0", "type": "write_equation", "anchorRegionId": target.regionId, "expression": completed_line(target.text, raw_ans), "purpose": "completion", "verified": True})
             return done("Here is the finished line, worked out exactly by NOVA.", [act], verified="deterministic")
         if req.intent == "check":

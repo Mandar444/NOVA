@@ -415,3 +415,13 @@ hr { border: 0; border-top: 1px solid var(--rule); margin: 6px 0; }
 .sheet-img { box-shadow: 0 1px 0 var(--rule), 0 6px 22px rgba(42, 34, 20, 0.16); }
 /* "NOVA is looking at this question": a light pen outline, not a red stamp */
 .hl.subtle { fill: none; stroke: var(--nova); stroke-width: 1.6; stroke-dasharray: 2 7; opacity: 0.75; }
+
+/* ---------------------------------------------------------------- adaptive mode bar & contextual follow-up chips */
+.ask-adapt { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; padding: 6px 12px; border-bottom: 1px solid var(--rule); background: var(--surface); }
+.ask-seg { display: inline-flex; border: 1px solid var(--rule-2); border-radius: 999px; overflow: hidden; background: var(--paper); }
+.ask-seg button { border: 0; background: transparent; color: var(--ink-2); font-size: 11.5px; font-weight: 500; padding: 3px 9px; cursor: pointer; white-space: nowrap; }
+.ask-seg button.on { background: var(--nova); color: #fff; }
+.followup-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+.followup-chips .chip.sm { font-size: 11.5px; padding: 3px 8px; border: 1px solid var(--rule-2); border-radius: 999px; background: var(--paper); color: var(--ink-2); cursor: pointer; }
+.followup-chips .chip.sm:hover { border-color: var(--nova); color: var(--nova); }
+.chips-prompt { width: 100%; font-size: 11.5px; color: var(--ink-3); margin-bottom: 2px; }

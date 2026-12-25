@@ -738,6 +738,9 @@ export function useNova(o: Options) {
         .filter((t) => t.problemId === historyKey)
         .slice(-6)
         .map((t) => ({ role: t.role, text: t.text.slice(0, 600) }))
+      const savedLevel = (() => { try { const v = localStorage.getItem('nova.level'); return v === 'intermediate' || v === 'advanced' ? v : 'beginner' } catch { return 'beginner' as const } })()
+      const savedLang = (() => { try { const v = localStorage.getItem('nova.voiceLang'); return v === 'hi' || v === 'hinglish' ? v : 'en' } catch { return 'en' as const } })()
+      const savedMode = (() => { try { return localStorage.getItem('nova.teachMode') === 'solve' ? 'solve' : 'learn' } catch { return 'learn' as const } })()
       const payload: TutorPayload = {
         context: ctx,
         intent,
@@ -748,6 +751,9 @@ export function useNova(o: Options) {
         plotExpression: intent === 'plot' && cr ? readingText(cr)!.slice(0, 200) : null,
         exam: extra?.exam ?? null,
         regionIds: p.regions.map((r) => r.id).slice(0, 20),
+        level: savedLevel,
+        language: savedLang,
+        teachMode: savedMode,
         // an anchored follow-up is about its question only: other lines on the page must not pull it elsewhere
         pageLines: [...p.regions].filter((r) => !followUp || (!problemId && !currentId) || r.id === problemId || r.id === currentId)
           .sort((a, b) => a.bounds.y - b.bounds.y || a.bounds.x - b.bounds.x)
@@ -894,14 +900,14 @@ export function useNova(o: Options) {
       let at: { x: number; y: number } | null
       if (view) {
         const near = prev ?? (seen(src) ? src : undefined)
-        at = placeInView(pending, block.w, block.h, view, near, prev || lessonId ? 'below' : 'right')
+        at = placeInView(pending, block.w, block.h, view, near, 'below')
         // the free space in view is a narrower column (beside an imported sheet, between notes): wrap the lines to it
         for (let f = 0.6; !at && a.type === 'write_lines' && view.w * f >= 220; f -= 0.15) {
           block = lines(view.w * f)
-          at = placeInView(pending, block.w, block.h, view, near, prev || lessonId ? 'below' : 'right')
+          at = placeInView(pending, block.w, block.h, view, near, 'below')
         }
         if (!at) { held.set(a.id, { a, block }); continue }
-      } else at = placeBlock(pending, block.w, block.h, src, lessonId ? 'below' : 'right')
+      } else at = placeBlock(pending, block.w, block.h, src, 'below')
       if (a.type === 'write_table') {
         const old = [...pending.tutorObjects].reverse().find((t) => t.status === 'active' && t.action.type === 'write_ink' && t.action.purpose === 'content' && t.action.text.includes(' | '))
         if (old && (!view || intersects(old.layout, view))) {

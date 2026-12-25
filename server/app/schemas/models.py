@@ -158,6 +158,9 @@ class TutorRequest(Strict):
     regionIds: Annotated[list[Id], Field(max_length=20)] = []
     pageLines: Annotated[list[Reading], Field(max_length=30)] = []  # every read line on the page, top to bottom
     exam: "ExamQuestion | None" = None
+    level: Literal["beginner", "intermediate", "advanced"] = "beginner"
+    language: Literal["en", "hi", "hinglish"] = "en"
+    teachMode: Literal["learn", "solve"] | None = None
 
 
 class HighlightAction(BaseModel):

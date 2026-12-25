@@ -141,5 +141,50 @@ def differential_equation(text: str) -> tuple[str, str, str] | None:
     return (m.group(1), m.group(2), m.group(3)) if m and m.group(3).strip() else None
 
 
+_TRIG_UNGROUPED = re.compile(r"\b(sin|cos|tan|sec|csc|cosec|cot)\s+([a-zθ])\s*([π0-9a-zθ]+)?\s*/\s*(\d+(?:\.\d+)?|[a-zθπ])", re.IGNORECASE)
+_TRIG_DENOM_PROD = re.compile(r"\b(sin|cos|tan|sec|csc|cosec|cot)\s*\(\s*([a-zθ])\s*\*\s*([π0-9a-zθ]+)\s*\)\s*/\s*(\d+)", re.IGNORECASE)
+
+
+def trig_scope_issue(text: str) -> Issue | None:
+    """Catch genuinely ambiguous unparenthesised trig fractions like 'tan y π/2' or 'tan(y*π)/2'."""
+    core, tail = _split_eq(text)
+    if re.search(r"\blim\b", core, re.IGNORECASE):
+        return None  # textbook limits like "lim x→0 sin x / x" are standard
+    m = _TRIG_UNGROUPED.search(core)
+    if m:
+        fn, v, mul, den = m.group(1), m.group(2), m.group(3) or "", m.group(4)
+        # Skip standard ratios like "sin x / x" or "tan x / x"
+        if not mul and den == v:
+            return None
+        # Focus specifically on ungrouped trig fractions involving π, a coefficient, or a numeric denominator
+        if mul or re.search(r"[π]", den) or re.fullmatch(r"\d+(?:\.\d+)?", den):
+            arg_inside = f"{v}{mul}/{den}" if mul else f"{v}/{den}"
+            opt1 = core[: m.start()] + f"{fn}({arg_inside})" + core[m.end():]
+            opt2 = core[: m.start()] + (f"{fn}({v}) × {mul}/{den}" if mul else f"{fn}({v})/{den}") + core[m.end():]
+            lbl1 = f"{fn}({arg_inside})"
+            lbl2 = f"{fn}({v}) × {mul}/{den}" if mul else f"({fn} {v}) / {den}"
+            return Issue(
+                "trig_scope",
+                "I want to make sure I understood your handwriting correctly. Which expression did you mean?",
+                [{"label": lbl1, "text": f"{opt1}{tail}"}, {"label": lbl2, "text": f"{opt2}{tail}"}],
+                template=core,
+            )
+    # Also handle explicit 'tan(y * π)/2' where the student may have meant 'tan(yπ/2)' vs 'tan(y) × π/2'
+    if re.search(r"\b(sin|cos|tan)\s*\([^)]*[π][^)]*/", core) and "×" in core:
+        return None
+    m2 = _TRIG_DENOM_PROD.search(core)
+    if m2:
+        fn, v, mul, den = m2.groups()
+        opt1 = core[: m2.start()] + f"{fn}({v}{mul}/{den})" + core[m2.end():]
+        opt2 = core[: m2.start()] + f"{fn}({v}) * ({mul}/{den})" + core[m2.end():]
+        return Issue(
+            "trig_scope",
+            "I want to make sure I understood your handwriting correctly. Which expression did you mean?",
+            [{"label": f"{fn}({v}{mul}/{den})", "text": f"{opt1}{tail}"}, {"label": f"{fn}({v}) × {mul}/{den}", "text": f"{opt2}{tail}"}],
+            template=core,
+        )
+    return None
+
+
 def notation_issue(text: str) -> Issue | None:
-    return limits_issue(text) or integral_issue(text) or derivative_issue(text)
+    return limits_issue(text) or integral_issue(text) or derivative_issue(text) or trig_scope_issue(text)

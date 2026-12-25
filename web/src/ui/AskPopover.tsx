@@ -44,6 +44,21 @@ const QUICK_LINE: { label: string; intent: Intent; q: string; tone: string }[] =
   { label: 'Full solution', intent: 'ask', q: 'Show me the full worked solution.', tone: 'solution' },
   { label: 'Check', intent: 'check', q: '', tone: '' },
 ]
+// Contextual follow-up chips shown after every tutor reply so students can interrupt or dig deeper anytime
+const FOLLOWUP_CHIPS: { label: string; intent: Intent; q: string; focus?: boolean }[] = [
+  { label: 'Explain Simpler', intent: 'explain', q: 'I still don\'t understand. Please explain simpler using a different approach and a small example.' },
+  { label: 'Why This Step?', intent: 'explain', q: 'Why do we do this step?' },
+  { label: 'What Does This Mean?', intent: 'explain', q: 'What does this mean in simple words?' },
+  { label: 'Give Another Example', intent: 'explain', q: 'Give another simpler example before returning to my question.' },
+  { label: 'Explain in Hindi', intent: 'explain', q: 'Mujhe ye step Hindi mein samjhao.' },
+  { label: 'Ask My Own Question', intent: 'ask', q: '', focus: true },
+]
+type StudentLevel = 'beginner' | 'intermediate' | 'advanced'
+type TeachMode = 'learn' | 'solve'
+const readPref = <T extends string>(k: string, ok: T[], d: T): T => {
+  try { const v = localStorage.getItem(k) as T | null; return v && ok.includes(v) ? v : d } catch { return d }
+}
+const savePref = (k: string, v: string) => { try { localStorage.setItem(k, v) } catch { /* private mode */ } }
 const QUICK_PAGE: string[] = ['Add a trigonometry table', 'Write the algebraic identities', 'Explain what I did on this page', 'Give me a similar question to practise']
 // no line selected: the same three kinds of help, about the problem on the page
 const HELP_PAGE: { label: string; q: string; tone: string }[] = [
@@ -127,6 +142,10 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
   // ---- Live lesson (opt-in): listen → one completed utterance → NOVA thinks → speaks → listen again
   const [live, setLive] = useState(false)
   const [voiceOpen, setVoiceOpen] = useState(false)
+  const [level, setLevel] = useState<StudentLevel>(() => readPref('nova.level', ['beginner', 'intermediate', 'advanced'], 'beginner'))
+  const [teachMode, setTeachMode] = useState<TeachMode>(() => readPref('nova.teachMode', ['learn', 'solve'], 'learn'))
+  const pickLevel = (l: StudentLevel) => { setLevel(l); savePref('nova.level', l) }
+  const pickMode = (m: TeachMode) => { setTeachMode(m); savePref('nova.teachMode', m) }
   const lastSound = useRef(Date.now())
   useEffect(() => { if (voice.level > 0.08 || voice.interim) lastSound.current = Date.now() }, [voice.level, voice.interim, voice.draft])
   useEffect(() => { if (!lesson) setLive(false) }, [lesson])
@@ -188,6 +207,17 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
         <button className="ask-close" aria-label="Close Ask NOVA" onClick={onClose}><Icon.close /></button>
       </header>
       {voiceOpen && <VoiceSettings onClose={() => setVoiceOpen(false)} />}
+      <div className="ask-adapt" data-testid="adapt-bar" role="group" aria-label="Teaching mode and level">
+        <div className="ask-seg" role="radiogroup" aria-label="Teaching mode">
+          <button role="radio" aria-checked={teachMode === 'learn'} className={teachMode === 'learn' ? 'on' : ''} onClick={() => pickMode('learn')}>Learn Together</button>
+          <button role="radio" aria-checked={teachMode === 'solve'} className={teachMode === 'solve' ? 'on' : ''} onClick={() => pickMode('solve')}>Full Solution</button>
+        </div>
+        <div className="ask-seg" role="radiogroup" aria-label="Explanation level">
+          {(['beginner', 'intermediate', 'advanced'] as StudentLevel[]).map((l) => (
+            <button key={l} role="radio" aria-checked={level === l} className={level === l ? 'on' : ''} onClick={() => pickLevel(l)}>{l[0].toUpperCase() + l.slice(1)}</button>
+          ))}
+        </div>
+      </div>
       {lesson && (
         <div className="lesson-bar" data-testid="lesson-bar">
           <span className="lesson-topic">Lesson: <b>{lesson}</b></span>
@@ -231,6 +261,19 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
               </span>
             )}
             {t.role === 'tutor' && speech.key === `turn:${t.at}` && speech.message && <div className="speak-msg" data-testid="speak-msg" role="status">{speech.message}</div>}
+            {t.role === 'tutor' && i === shown.length - 1 && !busy && (
+              <div className="followup-chips" data-testid="followup-chips" role="group" aria-label="What would you like to understand?">
+                {FOLLOWUP_CHIPS.map((fc) => (
+                  <button
+                    key={fc.label}
+                    className="chip sm"
+                    onClick={() => (fc.focus ? inputRef.current?.focus() : send(fc.intent, fc.q))}
+                  >
+                    {fc.label}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         ))}
         {sent && !sent.restored && <div className="bubble student pending" data-testid="sent-pending">{sent.text}</div>}
@@ -249,6 +292,7 @@ export function AskPanel({ docked, startWithMic, initialText, turns, status, abo
         {status.state === 'notice' && status.message && <div className="bubble tutor notice">{status.message}</div>}
       </div>
       <div className="chips">
+        {about && <span className="chips-prompt">What would you like to understand?</span>}
         {about
           ? QUICK_LINE.map((q) => <button key={q.label} className={`chip ${q.tone}`} onClick={() => send(q.intent, q.q)}>{q.label}</button>)
           : HELP_PAGE.map((h) => <button key={h.label} className={`chip ${h.tone}`} onClick={() => send('ask', h.q)}>{h.label}</button>)}
